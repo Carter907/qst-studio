@@ -2,6 +2,7 @@ package quiz
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -79,11 +80,38 @@ type QuizChoiceDTO struct {
 	Feedback string `json:"feedback,omitempty" yaml:"feedback,omitempty"`
 }
 
+type NumericSpecDTO struct {
+	Value         *float64 `json:"value,omitempty" yaml:"value,omitempty"`
+	Tolerance     *float64 `json:"tolerance,omitempty" yaml:"tolerance,omitempty"`
+	ToleranceType string   `json:"tolerance_type,omitempty" yaml:"tolerance_type,omitempty"` // "absolute" (default) or "percent"
+	Min           *float64 `json:"min,omitempty" yaml:"min,omitempty"`
+	Max           *float64 `json:"max,omitempty" yaml:"max,omitempty"`
+	Unit          string   `json:"unit,omitempty" yaml:"unit,omitempty"`
+	DisplayAnswer string   `json:"display_answer,omitempty" yaml:"display_answer,omitempty"`
+}
+
+type MathSpecDTO struct {
+	Answer      string   `json:"answer,omitempty" yaml:"answer,omitempty"`
+	Answers     []string `json:"answers,omitempty" yaml:"answers,omitempty"`
+	GradingMode string   `json:"grading_mode,omitempty" yaml:"grading_mode,omitempty"` // "equivalent" (default) or "exact"
+	Variables   []string `json:"variables,omitempty" yaml:"variables,omitempty"`
+}
+
 type BlankDTO struct {
-	Type    string   `json:"type" yaml:"type"`                           // "text" or "dropdown"
-	Answers []string `json:"answers,omitempty" yaml:"answers,omitempty"` // for text blanks
-	Options []string `json:"options,omitempty" yaml:"options,omitempty"` // for dropdowns
-	Correct string   `json:"correct,omitempty" yaml:"correct,omitempty"` // correct dropdown option
+	Type          string   `json:"type" yaml:"type"`                           // "text", "dropdown", "numeric", or "math"
+	Answers       []string `json:"answers,omitempty" yaml:"answers,omitempty"` // for text or math blanks
+	Options       []string `json:"options,omitempty" yaml:"options,omitempty"` // for dropdowns
+	Correct       string   `json:"correct,omitempty" yaml:"correct,omitempty"` // correct dropdown option
+	Value         *float64 `json:"value,omitempty" yaml:"value,omitempty"`
+	Tolerance     *float64 `json:"tolerance,omitempty" yaml:"tolerance,omitempty"`
+	ToleranceType string   `json:"tolerance_type,omitempty" yaml:"tolerance_type,omitempty"`
+	Min           *float64 `json:"min,omitempty" yaml:"min,omitempty"`
+	Max           *float64 `json:"max,omitempty" yaml:"max,omitempty"`
+	Unit          string   `json:"unit,omitempty" yaml:"unit,omitempty"`
+	DisplayAnswer string   `json:"display_answer,omitempty" yaml:"display_answer,omitempty"`
+	Answer        string   `json:"answer,omitempty" yaml:"answer,omitempty"`
+	GradingMode   string   `json:"grading_mode,omitempty" yaml:"grading_mode,omitempty"`
+	Variables     []string `json:"variables,omitempty" yaml:"variables,omitempty"`
 }
 
 type MatchingPairDTO struct {
@@ -103,6 +131,8 @@ type QuizItemDTO struct {
 	Feedback    string              `json:"feedback,omitempty" yaml:"feedback,omitempty"`
 	Choices     []QuizChoiceDTO     `json:"choices,omitempty" yaml:"choices,omitempty"`
 	Blanks      map[string]BlankDTO `json:"blanks,omitempty" yaml:"blanks,omitempty"`
+	Numeric     *NumericSpecDTO     `json:"numeric,omitempty" yaml:"numeric,omitempty"`
+	Math        *MathSpecDTO        `json:"math,omitempty" yaml:"math,omitempty"`
 	Pairs       []MatchingPairDTO   `json:"pairs,omitempty" yaml:"pairs,omitempty"`
 	Distractors []string            `json:"distractors,omitempty" yaml:"distractors,omitempty"`
 	Items       []string            `json:"items,omitempty" yaml:"items,omitempty"`
@@ -163,10 +193,23 @@ func NormalizeLoadedItems(items []QuizItemDTO) {
 	for i := range items {
 		if items[i].Type == "" || items[i].Type == "choice" {
 			items[i].Type = "multiple_choice"
+		} else if items[i].Type == "numeric" {
+			items[i].Type = "numerical"
+		} else if items[i].Type == "math" || items[i].Type == "symbolic" {
+			items[i].Type = "math_expression"
 		}
 		for j := range items[i].Choices {
 			if strings.TrimSpace(items[i].Choices[j].ID) == "" {
 				items[i].Choices[j].ID = fmt.Sprintf("c%d", j+1)
+			}
+		}
+		for tok, blk := range items[i].Blanks {
+			if blk.Type == "numerical" {
+				blk.Type = "numeric"
+				items[i].Blanks[tok] = blk
+			} else if blk.Type == "math_expression" || blk.Type == "symbolic" {
+				blk.Type = "math"
+				items[i].Blanks[tok] = blk
 			}
 		}
 	}
@@ -279,6 +322,10 @@ func ValidateAndNormalizeItem(item *QuizItemDTO) error {
 	}
 	if item.Type == "" || item.Type == "choice" {
 		item.Type = "multiple_choice"
+	} else if item.Type == "numeric" {
+		item.Type = "numerical"
+	} else if item.Type == "math" || item.Type == "symbolic" {
+		item.Type = "math_expression"
 	}
 	switch item.Type {
 	case "multiple_choice", "true_false":
@@ -297,6 +344,12 @@ func ValidateAndNormalizeItem(item *QuizItemDTO) error {
 
 	case "fill_in_the_blank":
 		return validateBlanks(item.Blanks)
+
+	case "numerical":
+		return validateNumericSpec(item.Numeric, "numerical question")
+
+	case "math_expression":
+		return validateMathSpec(item.Math, "math_expression question")
 
 	case "matching":
 		cleanPairs, err := validatePairs(item.Pairs)
@@ -321,6 +374,96 @@ func ValidateAndNormalizeItem(item *QuizItemDTO) error {
 	return nil
 }
 
+func isFiniteFloat(v *float64) bool {
+	if v == nil {
+		return true
+	}
+	return !math.IsNaN(*v) && !math.IsInf(*v, 0)
+}
+
+func validateNumericSpec(spec *NumericSpecDTO, contextLabel string) error {
+	if spec == nil {
+		return fmt.Errorf("%s requires a numeric specification", contextLabel)
+	}
+	if !isFiniteFloat(spec.Value) || !isFiniteFloat(spec.Tolerance) || !isFiniteFloat(spec.Min) || !isFiniteFloat(spec.Max) {
+		return fmt.Errorf("%s numeric fields must be finite numbers", contextLabel)
+	}
+
+	spec.Unit = strings.TrimSpace(spec.Unit)
+	spec.DisplayAnswer = strings.TrimSpace(spec.DisplayAnswer)
+	spec.ToleranceType = strings.ToLower(strings.TrimSpace(spec.ToleranceType))
+
+	hasValue := spec.Value != nil
+	hasRange := spec.Min != nil || spec.Max != nil
+
+	if hasValue && hasRange {
+		return fmt.Errorf("%s cannot combine value with min/max range", contextLabel)
+	}
+	if !hasValue && !hasRange {
+		return fmt.Errorf("%s requires either a numeric value or a min/max range", contextLabel)
+	}
+
+	if hasRange {
+		if spec.Min == nil || spec.Max == nil {
+			return fmt.Errorf("%s must specify both min and max for range matching", contextLabel)
+		}
+		if *spec.Min > *spec.Max {
+			return fmt.Errorf("%s min (%g) cannot be greater than max (%g)", contextLabel, *spec.Min, *spec.Max)
+		}
+		spec.Tolerance = nil
+		spec.ToleranceType = ""
+		return nil
+	}
+
+	if spec.Tolerance != nil && *spec.Tolerance < 0 {
+		return fmt.Errorf("%s tolerance cannot be negative", contextLabel)
+	}
+	if spec.ToleranceType != "" && spec.ToleranceType != "absolute" && spec.ToleranceType != "percent" {
+		return fmt.Errorf("%s unsupported tolerance_type %q (must be \"absolute\" or \"percent\")", contextLabel, spec.ToleranceType)
+	}
+	if spec.ToleranceType == "percent" && spec.Tolerance == nil {
+		return fmt.Errorf("%s percent tolerance_type requires a tolerance value", contextLabel)
+	}
+	return nil
+}
+
+func validateMathSpec(spec *MathSpecDTO, contextLabel string) error {
+	if spec == nil {
+		return fmt.Errorf("%s requires a math specification", contextLabel)
+	}
+
+	spec.Answer = strings.TrimSpace(spec.Answer)
+	cleanAnswers := make([]string, 0, len(spec.Answers))
+	for _, ans := range spec.Answers {
+		if t := strings.TrimSpace(ans); t != "" {
+			cleanAnswers = append(cleanAnswers, t)
+		}
+	}
+	spec.Answers = cleanAnswers
+
+	if spec.Answer == "" && len(spec.Answers) == 0 {
+		return fmt.Errorf("%s requires an expected math answer (answer or answers)", contextLabel)
+	}
+
+	spec.GradingMode = strings.ToLower(strings.TrimSpace(spec.GradingMode))
+	if spec.GradingMode != "" && spec.GradingMode != "equivalent" && spec.GradingMode != "exact" {
+		return fmt.Errorf("%s unsupported grading_mode %q (must be \"equivalent\" or \"exact\")", contextLabel, spec.GradingMode)
+	}
+
+	if len(spec.Variables) > 0 {
+		seen := make(map[string]bool, len(spec.Variables))
+		cleanVars := make([]string, 0, len(spec.Variables))
+		for _, v := range spec.Variables {
+			if t := strings.TrimSpace(v); t != "" && !seen[t] {
+				seen[t] = true
+				cleanVars = append(cleanVars, t)
+			}
+		}
+		spec.Variables = cleanVars
+	}
+	return nil
+}
+
 func validateBlanks(blanks map[string]BlankDTO) error {
 	if len(blanks) == 0 {
 		return fmt.Errorf("fill_in_the_blank questions require at least one blank token (e.g. [b1] or [d1])")
@@ -329,6 +472,11 @@ func validateBlanks(blanks map[string]BlankDTO) error {
 		if strings.TrimSpace(tok) == "" {
 			return fmt.Errorf("blank token cannot be empty")
 		}
+		if blk.Type == "numerical" {
+			blk.Type = "numeric"
+		} else if blk.Type == "math_expression" || blk.Type == "symbolic" {
+			blk.Type = "math"
+		}
 		if blk.Type == "dropdown" {
 			if len(blk.Options) < 2 {
 				return fmt.Errorf("dropdown [%s] requires at least 2 options", tok)
@@ -336,6 +484,61 @@ func validateBlanks(blanks map[string]BlankDTO) error {
 			if strings.TrimSpace(blk.Correct) == "" {
 				return fmt.Errorf("dropdown [%s] requires a correct option selected", tok)
 			}
+			continue
+		}
+		if blk.Type == "numeric" {
+			spec := NumericSpecDTO{
+				Value:         blk.Value,
+				Tolerance:     blk.Tolerance,
+				ToleranceType: blk.ToleranceType,
+				Min:           blk.Min,
+				Max:           blk.Max,
+				Unit:          blk.Unit,
+				DisplayAnswer: blk.DisplayAnswer,
+			}
+			if err := validateNumericSpec(&spec, fmt.Sprintf("numeric blank [%s]", tok)); err != nil {
+				return err
+			}
+			blk.Answers = nil
+			blk.Options = nil
+			blk.Correct = ""
+			blk.Answer = ""
+			blk.GradingMode = ""
+			blk.Variables = nil
+			blk.Value = spec.Value
+			blk.Tolerance = spec.Tolerance
+			blk.ToleranceType = spec.ToleranceType
+			blk.Min = spec.Min
+			blk.Max = spec.Max
+			blk.Unit = spec.Unit
+			blk.DisplayAnswer = spec.DisplayAnswer
+			blanks[tok] = blk
+			continue
+		}
+		if blk.Type == "math" {
+			spec := MathSpecDTO{
+				Answer:      blk.Answer,
+				Answers:     blk.Answers,
+				GradingMode: blk.GradingMode,
+				Variables:   blk.Variables,
+			}
+			if err := validateMathSpec(&spec, fmt.Sprintf("math blank [%s]", tok)); err != nil {
+				return err
+			}
+			blk.Options = nil
+			blk.Correct = ""
+			blk.Value = nil
+			blk.Tolerance = nil
+			blk.ToleranceType = ""
+			blk.Min = nil
+			blk.Max = nil
+			blk.Unit = ""
+			blk.DisplayAnswer = ""
+			blk.Answer = spec.Answer
+			blk.Answers = spec.Answers
+			blk.GradingMode = spec.GradingMode
+			blk.Variables = spec.Variables
+			blanks[tok] = blk
 			continue
 		}
 		cleanAnswers := make([]string, 0)

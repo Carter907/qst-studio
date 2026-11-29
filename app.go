@@ -23,8 +23,10 @@ type (
 	TourDTO           = graph.TourDTO
 	GraphDTO          = graph.GraphDTO
 	GuideDetailDTO    = graph.GuideDetailDTO
-	QuizChoiceDTO     = quiz.QuizChoiceDTO
-	BlankDTO          = quiz.BlankDTO
+	QuizChoiceDTO            = quiz.QuizChoiceDTO
+	NumericSpecDTO           = quiz.NumericSpecDTO
+	MathSpecDTO              = quiz.MathSpecDTO
+	BlankDTO                 = quiz.BlankDTO
 	MatchingPairDTO   = quiz.MatchingPairDTO
 	QuizItemDTO              = quiz.QuizItemDTO
 	PracticeDeckOptions      = quiz.PracticeDeckOptions

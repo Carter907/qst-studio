@@ -223,6 +223,16 @@ export namespace quiz {
 	    answers?: string[];
 	    options?: string[];
 	    correct?: string;
+	    value?: number;
+	    tolerance?: number;
+	    tolerance_type?: string;
+	    min?: number;
+	    max?: number;
+	    unit?: string;
+	    display_answer?: string;
+	    answer?: string;
+	    grading_mode?: string;
+	    variables?: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new BlankDTO(source);
@@ -234,6 +244,16 @@ export namespace quiz {
 	        this.answers = source["answers"];
 	        this.options = source["options"];
 	        this.correct = source["correct"];
+	        this.value = source["value"];
+	        this.tolerance = source["tolerance"];
+	        this.tolerance_type = source["tolerance_type"];
+	        this.min = source["min"];
+	        this.max = source["max"];
+	        this.unit = source["unit"];
+	        this.display_answer = source["display_answer"];
+	        this.answer = source["answer"];
+	        this.grading_mode = source["grading_mode"];
+	        this.variables = source["variables"];
 	    }
 	}
 	export class MatchingPairDTO {
@@ -248,6 +268,48 @@ export namespace quiz {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.prompt = source["prompt"];
 	        this.target = source["target"];
+	    }
+	}
+	export class MathSpecDTO {
+	    answer?: string;
+	    answers?: string[];
+	    grading_mode?: string;
+	    variables?: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new MathSpecDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.answer = source["answer"];
+	        this.answers = source["answers"];
+	        this.grading_mode = source["grading_mode"];
+	        this.variables = source["variables"];
+	    }
+	}
+	export class NumericSpecDTO {
+	    value?: number;
+	    tolerance?: number;
+	    tolerance_type?: string;
+	    min?: number;
+	    max?: number;
+	    unit?: string;
+	    display_answer?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new NumericSpecDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.value = source["value"];
+	        this.tolerance = source["tolerance"];
+	        this.tolerance_type = source["tolerance_type"];
+	        this.min = source["min"];
+	        this.max = source["max"];
+	        this.unit = source["unit"];
+	        this.display_answer = source["display_answer"];
 	    }
 	}
 	export class PracticeDeckOptions {
@@ -298,6 +360,8 @@ export namespace quiz {
 	    feedback?: string;
 	    choices?: QuizChoiceDTO[];
 	    blanks?: Record<string, BlankDTO>;
+	    numeric?: NumericSpecDTO;
+	    math?: MathSpecDTO;
 	    pairs?: MatchingPairDTO[];
 	    distractors?: string[];
 	    items?: string[];
@@ -323,6 +387,8 @@ export namespace quiz {
 	        this.feedback = source["feedback"];
 	        this.choices = this.convertValues(source["choices"], QuizChoiceDTO);
 	        this.blanks = this.convertValues(source["blanks"], BlankDTO, true);
+	        this.numeric = this.convertValues(source["numeric"], NumericSpecDTO);
+	        this.math = this.convertValues(source["math"], MathSpecDTO);
 	        this.pairs = this.convertValues(source["pairs"], MatchingPairDTO);
 	        this.distractors = source["distractors"];
 	        this.items = source["items"];
