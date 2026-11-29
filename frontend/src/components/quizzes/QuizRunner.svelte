@@ -3,6 +3,8 @@
   import { renderMarkdownWithLatex } from '../../markdown';
   import PracticeChoiceCard from '../practice/PracticeChoiceCard.svelte';
   import PracticeBlankCard from '../practice/PracticeBlankCard.svelte';
+  import PracticeNumericalCard from '../practice/PracticeNumericalCard.svelte';
+  import PracticeMathCard from '../practice/PracticeMathCard.svelte';
   import PracticeMatchingCard from '../practice/PracticeMatchingCard.svelte';
   import PracticeOrderingCard from '../practice/PracticeOrderingCard.svelte';
   import PracticeEssayCard from '../practice/PracticeEssayCard.svelte';
@@ -255,7 +257,29 @@ items:
               {#if qType === 'multiple_choice' || qType === 'true_false' || qType === 'multiple_answers'}
                 <PracticeChoiceCard {card} {qType} answer={studio.quizAnswer} checked={studio.quizChecked} />
               {:else if qType === 'fill_in_the_blank'}
-                <PracticeBlankCard {card} answer={studio.quizAnswer} checked={studio.quizChecked} />
+                <PracticeBlankCard
+                  {card}
+                  answer={studio.quizAnswer}
+                  checked={studio.quizChecked}
+                  result={studio.quizResult}
+                  onSubmit={() => studio.submitQuizAnswer()}
+                />
+              {:else if qType === 'numerical'}
+                <PracticeNumericalCard
+                  {card}
+                  answer={studio.quizAnswer}
+                  checked={studio.quizChecked}
+                  result={studio.quizResult}
+                  onSubmit={() => studio.submitQuizAnswer()}
+                />
+              {:else if qType === 'math_expression'}
+                <PracticeMathCard
+                  {card}
+                  answer={studio.quizAnswer}
+                  checked={studio.quizChecked}
+                  result={studio.quizResult}
+                  onSubmit={() => studio.submitQuizAnswer()}
+                />
               {:else if qType === 'matching'}
                 <PracticeMatchingCard {card} answer={studio.quizAnswer} checked={studio.quizChecked} />
               {:else if qType === 'ordering'}
@@ -277,7 +301,7 @@ items:
                 </div>
                 {#if studio.quizResult.feedback}
                   <div class="result-feedback qst-prose">
-                    {@html renderMarkdownWithLatex(studio.quizResult.feedback, true)}
+                    {@html renderMarkdownWithLatex(studio.quizResult.feedback, false)}
                   </div>
                 {/if}
               </div>
@@ -746,6 +770,12 @@ items:
   .result-feedback {
     font-size: 12px;
     color: var(--text-main);
+  }
+  .result-feedback :global(p:first-child) {
+    margin-top: 0;
+  }
+  .result-feedback :global(p:last-child) {
+    margin-bottom: 0;
   }
   .quiz-actions-row {
     padding-top: 4px;

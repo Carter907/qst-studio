@@ -3,6 +3,8 @@
   import BuilderPreview from './BuilderPreview.svelte';
   import ChoiceEditor from './ChoiceEditor.svelte';
   import BlankEditor from './BlankEditor.svelte';
+  import NumericSpecEditor from './NumericSpecEditor.svelte';
+  import MathSpecEditor from './MathSpecEditor.svelte';
   import MatchingEditor from './MatchingEditor.svelte';
   import OrderingEditor from './OrderingEditor.svelte';
   import SavedItemsList from './SavedItemsList.svelte';
@@ -56,7 +58,9 @@
         <option value="multiple_choice">Multiple Choice (Single Select)</option>
         <option value="multiple_answers">Multiple Answers (Multi-Select)</option>
         <option value="true_false">True / False</option>
-        <option value="fill_in_the_blank">Fill in the Blank (Text & Dropdown)</option>
+        <option value="fill_in_the_blank">Fill in the Blank (Text, Dropdown, Numeric, Math)</option>
+        <option value="numerical">Numerical (Exact, Tolerance, or Range)</option>
+        <option value="math_expression">Math Expression (Symbolic / MathLive)</option>
         <option value="matching">Matching (Pairs & Distractors)</option>
         <option value="ordering">Ordering (Sequencing)</option>
         <option value="essay">Essay / Open Response</option>
@@ -104,6 +108,30 @@
         <ChoiceEditor />
       {:else if studio.itemType === 'fill_in_the_blank'}
         <BlankEditor />
+      {:else if studio.itemType === 'numerical'}
+        <NumericSpecEditor bind:spec={studio.itemNumeric} />
+        <div class="form-group">
+          <label for="item-num-solution-input" class="field-label">Worked Solution (Optional, Markdown & $LaTeX$)</label>
+          <textarea
+            id="item-num-solution-input"
+            rows="3"
+            bind:value={studio.itemSolution}
+            class="input-field textarea"
+            placeholder="Step-by-step derivation revealed after checking..."
+          ></textarea>
+        </div>
+      {:else if studio.itemType === 'math_expression'}
+        <MathSpecEditor bind:spec={studio.itemMath} />
+        <div class="form-group">
+          <label for="item-math-solution-input" class="field-label">Worked Solution (Optional, Markdown & $LaTeX$)</label>
+          <textarea
+            id="item-math-solution-input"
+            rows="3"
+            bind:value={studio.itemSolution}
+            class="input-field textarea"
+            placeholder="Step-by-step derivation revealed after checking..."
+          ></textarea>
+        </div>
       {:else if studio.itemType === 'matching'}
         <MatchingEditor />
       {:else if studio.itemType === 'ordering'}

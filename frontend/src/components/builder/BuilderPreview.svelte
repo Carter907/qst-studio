@@ -1,6 +1,31 @@
 <script lang="ts">
   import { studio } from '../../state.svelte';
   import { renderMarkdownWithLatex } from '../../markdown';
+  import { formatExpectedNumericSpec, parseNumericExpression, type NumericSpecLike } from '../../stores/numericGrading';
+  import { stripMathDelimiters } from '../../stores/mathGrading';
+  import type { EditableNumericSpec } from '../../stores/types';
+
+  function previewNumericSpec(editable: EditableNumericSpec): NumericSpecLike {
+    const spec: NumericSpecLike = {
+      unit: editable.unit.trim() || undefined,
+      display_answer: editable.displayAnswer.trim() || undefined
+    };
+    if (editable.mode === 'range') {
+      const pMin = parseNumericExpression(editable.min);
+      const pMax = parseNumericExpression(editable.max);
+      if (pMin.ok) spec.min = pMin.value;
+      if (pMax.ok) spec.max = pMax.value;
+    } else {
+      const pVal = parseNumericExpression(editable.value);
+      if (pVal.ok) spec.value = pVal.value;
+      const pTol = parseNumericExpression(editable.tolerance);
+      if (pTol.ok && pTol.value >= 0) {
+        spec.tolerance = pTol.value;
+        spec.tolerance_type = editable.toleranceType;
+      }
+    }
+    return spec;
+  }
 </script>
 
 <div class="builder-preview-card">
@@ -46,12 +71,84 @@
                 (Options: {@html b.options.filter(o => o.trim()).map(o => renderMarkdownWithLatex(o, true)).join(', ')})
               {/if}
             </span>
+          {:else if b.type === 'numeric'}
+            {@const numExp = formatExpectedNumericSpec(previewNumericSpec(b.numeric))}
+            <span class="blank-preview-detail qst-inline-md">
+              Numeric:
+              {#if numExp.primaryIsMarkdown}
+                {@html renderMarkdownWithLatex(numExp.primary, true)}
+              {:else}
+                <strong>{numExp.primary}</strong>
+              {/if}
+              {#if numExp.unit}
+                {@html renderMarkdownWithLatex(numExp.unit, true)}
+              {/if}
+              {#if numExp.toleranceNote}
+                ({numExp.toleranceNote})
+              {/if}
+            </span>
+          {:else if b.type === 'math'}
+            {@const mathAnswers = b.math.answers.map(a => stripMathDelimiters(a)).filter(Boolean)}
+            <span class="blank-preview-detail qst-inline-md">
+              Math ({b.math.gradingMode}):
+              {#if mathAnswers.length > 0}
+                {@html mathAnswers.map(a => renderMarkdownWithLatex(`$${a}$`, true)).join(' or ')}
+              {:else}
+                <strong>(unset)</strong>
+              {/if}
+            </span>
           {:else}
             <span class="blank-preview-detail">Text Answers: <strong>{b.answers.filter(a => a.trim()).join(' | ')}</strong></span>
           {/if}
         </div>
       {/each}
     </div>
+  {:else if studio.itemType === 'numerical'}
+    {@const numExp = formatExpectedNumericSpec(previewNumericSpec(studio.itemNumeric))}
+    <div class="preview-blanks-summary">
+      <span class="field-label">Expected Numerical Answer</span>
+      <div class="blank-preview-item qst-inline-md">
+        {#if numExp.primaryIsMarkdown}
+          {@html renderMarkdownWithLatex(numExp.primary, true)}
+        {:else}
+          <strong>{numExp.primary}</strong>
+        {/if}
+        {#if numExp.unit}
+          <span>{@html renderMarkdownWithLatex(numExp.unit, true)}</span>
+        {/if}
+        {#if numExp.toleranceNote}
+          <span>({numExp.toleranceNote})</span>
+        {/if}
+      </div>
+    </div>
+    {#if studio.itemSolution}
+      <div class="preview-rubric-card">
+        <span class="field-label">Worked Solution:</span>
+        <div class="qst-prose">
+          {@html renderMarkdownWithLatex(studio.itemSolution)}
+        </div>
+      </div>
+    {/if}
+  {:else if studio.itemType === 'math_expression'}
+    {@const mathAnswers = studio.itemMath.answers.map(a => stripMathDelimiters(a)).filter(Boolean)}
+    <div class="preview-blanks-summary">
+      <span class="field-label">Expected Math Expression ({studio.itemMath.gradingMode === 'exact' ? 'Exact Form' : 'Equivalent'})</span>
+      <div class="blank-preview-item qst-inline-md">
+        {#if mathAnswers.length > 0}
+          {@html mathAnswers.map(a => renderMarkdownWithLatex(`$${a}$`, true)).join(' &nbsp;or&nbsp; ')}
+        {:else}
+          <strong>(unset)</strong>
+        {/if}
+      </div>
+    </div>
+    {#if studio.itemSolution}
+      <div class="preview-rubric-card">
+        <span class="field-label">Worked Solution:</span>
+        <div class="qst-prose">
+          {@html renderMarkdownWithLatex(studio.itemSolution)}
+        </div>
+      </div>
+    {/if}
   {:else if studio.itemType === 'matching'}
     <div class="preview-matching-table">
       <span class="field-label">Matching Pairs</span>

@@ -1,5 +1,7 @@
 <script lang="ts">
   import { studio } from '../../state.svelte';
+  import NumericSpecEditor from './NumericSpecEditor.svelte';
+  import MathSpecEditor from './MathSpecEditor.svelte';
 </script>
 
 <div class="form-group">
@@ -24,6 +26,8 @@
           <select bind:value={blank.type} class="input-field blank-type-select">
             <option value="text">Text Entry</option>
             <option value="dropdown">Dropdown</option>
+            <option value="numeric">Numeric</option>
+            <option value="math">Math Expression</option>
           </select>
           <button
             type="button"
@@ -67,6 +71,10 @@
               </div>
             {/each}
           </div>
+        {:else if blank.type === 'numeric'}
+          <NumericSpecEditor bind:spec={blank.numeric} compact={true} />
+        {:else if blank.type === 'math'}
+          <MathSpecEditor bind:spec={blank.math} compact={true} />
         {:else}
           <div class="blank-text-editor">
             <div class="choices-header">

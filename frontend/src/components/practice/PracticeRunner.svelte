@@ -3,6 +3,8 @@
   import { renderMarkdownWithLatex } from '../../markdown';
   import PracticeChoiceCard from './PracticeChoiceCard.svelte';
   import PracticeBlankCard from './PracticeBlankCard.svelte';
+  import PracticeNumericalCard from './PracticeNumericalCard.svelte';
+  import PracticeMathCard from './PracticeMathCard.svelte';
   import PracticeMatchingCard from './PracticeMatchingCard.svelte';
   import PracticeOrderingCard from './PracticeOrderingCard.svelte';
   import PracticeEssayCard from './PracticeEssayCard.svelte';
@@ -326,7 +328,29 @@
           {#if qType === 'multiple_choice' || qType === 'true_false' || qType === 'multiple_answers'}
             <PracticeChoiceCard {card} {qType} answer={studio.practiceAnswer} checked={studio.practiceChecked} />
           {:else if qType === 'fill_in_the_blank'}
-            <PracticeBlankCard {card} answer={studio.practiceAnswer} checked={studio.practiceChecked} />
+            <PracticeBlankCard
+              {card}
+              answer={studio.practiceAnswer}
+              checked={studio.practiceChecked}
+              result={studio.practiceResult}
+              onSubmit={() => studio.submitPracticeAnswer()}
+            />
+          {:else if qType === 'numerical'}
+            <PracticeNumericalCard
+              {card}
+              answer={studio.practiceAnswer}
+              checked={studio.practiceChecked}
+              result={studio.practiceResult}
+              onSubmit={() => studio.submitPracticeAnswer()}
+            />
+          {:else if qType === 'math_expression'}
+            <PracticeMathCard
+              {card}
+              answer={studio.practiceAnswer}
+              checked={studio.practiceChecked}
+              result={studio.practiceResult}
+              onSubmit={() => studio.submitPracticeAnswer()}
+            />
           {:else if qType === 'matching'}
             <PracticeMatchingCard {card} answer={studio.practiceAnswer} checked={studio.practiceChecked} />
           {:else if qType === 'ordering'}
@@ -348,7 +372,7 @@
             </div>
             {#if studio.practiceResult.feedback}
               <div class="result-feedback qst-prose">
-                {@html renderMarkdownWithLatex(studio.practiceResult.feedback, true)}
+                {@html renderMarkdownWithLatex(studio.practiceResult.feedback, false)}
               </div>
             {/if}
           </div>
@@ -880,6 +904,12 @@
   .result-feedback {
     font-size: 11px;
     color: var(--text-main);
+  }
+  .result-feedback :global(p:first-child) {
+    margin-top: 0;
+  }
+  .result-feedback :global(p:last-child) {
+    margin-bottom: 0;
   }
   .practice-actions-row {
     margin-top: auto;
