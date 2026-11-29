@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"qst-studio/internal/graph"
 	"qst-studio/internal/practice"
 	"qst-studio/internal/quiz"
 	"qst-studio/internal/quizzes"
+	"qst-studio/internal/watcher"
 	"qst-studio/internal/workspace"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -34,7 +36,8 @@ type (
 
 // App struct bound to the Wails frontend.
 type App struct {
-	ctx context.Context
+	ctx     context.Context
+	watcher *watcher.WorkspaceWatcher
 }
 
 // NewApp creates a new App application struct.
@@ -45,6 +48,18 @@ func NewApp() *App {
 // startup is called when the Wails application starts.
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	a.watcher = watcher.New(250*time.Millisecond, func(ev watcher.ChangeEvent) {
+		if a.ctx != nil {
+			runtime.EventsEmit(a.ctx, "workspace:changed", ev)
+		}
+	})
+}
+
+// shutdown is called when the Wails application is terminating.
+func (a *App) shutdown(ctx context.Context) {
+	if a.watcher != nil {
+		a.watcher.Stop()
+	}
 }
 
 // GetRecentGraphs returns previously opened graph directory paths that still exist on disk.
@@ -78,6 +93,9 @@ func (a *App) LoadGraph(dirPath string) (*GraphDTO, error) {
 		return nil, err
 	}
 	_ = workspace.SaveRecentGraph(dirPath)
+	if a.watcher != nil {
+		_ = a.watcher.Watch(dirPath)
+	}
 	return g, nil
 }
 
