@@ -341,3 +341,21 @@ input, textarea, select {
   font-size: 1.04em !important;
   color: var(--text-main);
 }
+
+/* MathLive dark-theme virtual keyboard overrides */
+:root {
+  --keyboard-zindex: 200;
+  --keyboard-background: #141416;
+  --keyboard-border: #2c2c31;
+  --keyboard-toolbar-text: #a1a1aa;
+  --keyboard-toolbar-text-active: #ffffff;
+  --keyboard-toolbar-background-hover: #222226;
+  --keycap-background: #1f1f23;
+  --keycap-background-hover: #2a2a30;
+  --keycap-background-active: #34343c;
+  --keycap-border: #323238;
+  --keycap-text: #f4f4f5;
+  --keycap-secondary-text: #a1a1aa;
+  --keycap-shift-text: #a1a1aa;
+  --keycap-background-alternate: #26262c;
+}
