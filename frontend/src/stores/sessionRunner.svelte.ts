@@ -15,6 +15,7 @@ export interface HistoryRecordLike {
 
 export type SubmitOutcome =
   | { kind: 'noop' }
+  | { kind: 'invalid'; error: string }
   | { kind: 'revealed_essay' }
   | { kind: 'recorded'; card: quiz.QuizItemDTO; isCorrect: boolean; feedback: string };
 
@@ -36,6 +37,7 @@ export class SessionRunner {
   answer = $state<Record<string, any>>({});
   checked = $state<boolean>(false);
   result = $state<PracticeResultState | null>(null);
+  private submitting = false;
 
   get currentCard(): quiz.QuizItemDTO | undefined {
     return this.deck[this.index];
@@ -167,9 +169,14 @@ export class SessionRunner {
     return false;
   }
 
-  recordOutcome(card: quiz.QuizItemDTO, isCorrect: boolean, feedback?: string) {
+  recordOutcome(
+    card: quiz.QuizItemDTO,
+    isCorrect: boolean,
+    feedback?: string,
+    blankResults?: Record<string, boolean>
+  ) {
     this.checked = true;
-    this.result = { isCorrect, feedback };
+    this.result = { isCorrect, feedback, blankResults };
     this.sessionScore = {
       correct: this.sessionScore.correct + (isCorrect ? 1 : 0),
       total: this.sessionScore.total + 1
@@ -180,23 +187,42 @@ export class SessionRunner {
     this.saveCurrentSnapshot();
   }
 
-  submitAnswer(): SubmitOutcome {
+  async submitAnswer(): Promise<SubmitOutcome> {
     const card = this.deck[this.index];
-    if (!card || this.checked) return { kind: 'noop' };
+    if (!card || this.checked || this.submitting) return { kind: 'noop' };
 
-    const graded = gradePracticeAnswer(card, this.answer);
-    if (graded.selfGraded) {
-      this.answer.revealed = true;
-      return { kind: 'revealed_essay' };
+    this.submitting = true;
+    const cardIndex = this.index;
+    const activeAnswer = this.answer;
+    try {
+      const graded = await gradePracticeAnswer(card, activeAnswer);
+      // Guard against the user navigating away while an async grader ran
+      if (this.index !== cardIndex || this.deck[this.index]?.id !== card.id || this.checked) {
+        return { kind: 'noop' };
+      }
+
+      if (graded.validationError) {
+        this.answer.validationError = graded.validationError;
+        return { kind: 'invalid', error: graded.validationError };
+      }
+      if ('validationError' in this.answer) {
+        this.answer.validationError = '';
+      }
+      if (graded.selfGraded) {
+        this.answer.revealed = true;
+        return { kind: 'revealed_essay' };
+      }
+
+      this.recordOutcome(card, graded.isCorrect, graded.feedback, graded.blankResults);
+      return {
+        kind: 'recorded',
+        card,
+        isCorrect: graded.isCorrect,
+        feedback: graded.feedback
+      };
+    } finally {
+      this.submitting = false;
     }
-
-    this.recordOutcome(card, graded.isCorrect, graded.feedback);
-    return {
-      kind: 'recorded',
-      card,
-      isCorrect: graded.isCorrect,
-      feedback: graded.feedback
-    };
   }
 
   selfGradeEssay(understood: boolean): quiz.QuizItemDTO | null {
@@ -233,7 +259,14 @@ export class SessionRunner {
     const target = e.target as HTMLElement | null;
     if (target) {
       const tag = target.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) {
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        tag === 'MATH-FIELD' ||
+        target.isContentEditable ||
+        Boolean(target.closest?.('math-field'))
+      ) {
         return false;
       }
     }

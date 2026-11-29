@@ -33,15 +33,22 @@ import {
   type AnchorTiming,
   type PracticeResultState,
   type EditableChoice,
+  type EditableNumericSpec,
+  type EditableMathSpec,
   type EditableBlank,
   type EditablePair,
   type BuilderNotice,
   defaultChoices,
   defaultTrueFalseChoices,
+  defaultNumericSpec,
+  defaultMathSpec,
+  defaultBlank,
   getQuizRecordKey
 } from './stores/types';
 import { SessionRunner } from './stores/sessionRunner.svelte';
 import { buildQuizItemPayload } from './stores/builderHelpers';
+import type { NumericSpecLike } from './stores/numericGrading';
+import { getExpectedMathAnswers, type MathSpecLike } from './stores/mathGrading';
 
 export type {
   RightTab,
@@ -56,6 +63,8 @@ export type {
   AnchorTiming,
   PracticeResultState,
   EditableChoice,
+  EditableNumericSpec,
+  EditableMathSpec,
   EditableBlank,
   EditablePair,
   BuilderNotice
@@ -104,6 +113,31 @@ function parseAnchorTiming(raw: string | null): AnchorTiming {
   return 'after_check';
 }
 
+function numericSpecToEditable(spec?: NumericSpecLike | null): EditableNumericSpec {
+  if (!spec) return defaultNumericSpec();
+  const isRange = typeof spec.min === 'number' || typeof spec.max === 'number';
+  return {
+    mode: isRange ? 'range' : 'value',
+    value: typeof spec.value === 'number' ? String(spec.value) : '',
+    tolerance: typeof spec.tolerance === 'number' ? String(spec.tolerance) : '',
+    toleranceType: (spec.tolerance_type || '').toLowerCase() === 'percent' ? 'percent' : 'absolute',
+    min: typeof spec.min === 'number' ? String(spec.min) : '',
+    max: typeof spec.max === 'number' ? String(spec.max) : '',
+    unit: spec.unit || '',
+    displayAnswer: spec.display_answer || ''
+  };
+}
+
+function mathSpecToEditable(spec?: MathSpecLike | null): EditableMathSpec {
+  if (!spec) return defaultMathSpec();
+  const answers = getExpectedMathAnswers(spec);
+  return {
+    answers: answers.length > 0 ? answers : [''],
+    gradingMode: (spec.grading_mode || '').toLowerCase() === 'exact' ? 'exact' : 'equivalent',
+    variables: Array.isArray(spec.variables) ? spec.variables.join(', ') : ''
+  };
+}
+
 export interface WorkspaceChangeFlags {
   graph?: boolean;
   items?: boolean;
@@ -146,9 +180,9 @@ class StudioState {
 
   // Type-Specific Builder States
   itemChoices = $state<EditableChoice[]>(defaultChoices());
-  itemBlanks = $state<EditableBlank[]>([
-    { token: 'b1', type: 'text', answers: [''], options: [], correct: '' }
-  ]);
+  itemBlanks = $state<EditableBlank[]>([defaultBlank('b1')]);
+  itemNumeric = $state<EditableNumericSpec>(defaultNumericSpec());
+  itemMath = $state<EditableMathSpec>(defaultMathSpec());
   itemPairs = $state<EditablePair[]>([
     { prompt: '', target: '' },
     { prompt: '', target: '' }
@@ -668,7 +702,7 @@ class StudioState {
   }
 
   async submitQuizAnswer() {
-    const outcome = this.quizSession.submitAnswer();
+    const outcome = await this.quizSession.submitAnswer();
     if (outcome.kind === 'recorded') {
       await this.persistQuizAttempt(outcome.card.id, outcome.isCorrect);
     }
@@ -1055,7 +1089,7 @@ class StudioState {
   }
 
   async submitPracticeAnswer() {
-    const outcome = this.practiceSession.submitAnswer();
+    const outcome = await this.practiceSession.submitAnswer();
     if (outcome.kind === 'recorded') {
       await this.syncPracticeCardAnchor(true);
       await this.persistPracticeAttempt(outcome.card.id, outcome.card.guide_id, outcome.isCorrect);
@@ -1127,7 +1161,14 @@ class StudioState {
     this.itemTitle = item.title || item.id;
     this.itemPrompt = item.prompt;
     const rawType = item.type || 'multiple_choice';
-    this.itemType = rawType === 'choice' ? 'multiple_choice' : rawType;
+    this.itemType =
+      rawType === 'choice'
+        ? 'multiple_choice'
+        : rawType === 'numeric'
+          ? 'numerical'
+          : (rawType === 'math' || rawType === 'symbolic')
+            ? 'math_expression'
+            : rawType;
 
     // Load Choices
     if (item.choices && item.choices.length > 0) {
@@ -1143,16 +1184,30 @@ class StudioState {
 
     // Load Blanks
     if (item.blanks && Object.keys(item.blanks).length > 0) {
-      this.itemBlanks = Object.entries(item.blanks).map(([token, b]) => ({
-        token,
-        type: (b.type as 'text' | 'dropdown') || 'text',
-        answers: b.answers && b.answers.length > 0 ? [...b.answers] : [''],
-        options: b.options && b.options.length > 0 ? [...b.options] : ['', ''],
-        correct: b.correct || ''
-      }));
+      this.itemBlanks = Object.entries(item.blanks).map(([token, b]) => {
+        const normalizedType =
+          b.type === 'numerical'
+            ? 'numeric'
+            : (b.type === 'math_expression' || b.type === 'symbolic')
+              ? 'math'
+              : ((b.type as 'text' | 'dropdown' | 'numeric' | 'math') || 'text');
+        return {
+          token,
+          type: normalizedType,
+          answers: b.answers && b.answers.length > 0 ? [...b.answers] : [''],
+          options: b.options && b.options.length > 0 ? [...b.options] : ['', ''],
+          correct: b.correct || '',
+          numeric: numericSpecToEditable(b),
+          math: mathSpecToEditable(b)
+        };
+      });
     } else {
-      this.itemBlanks = [{ token: 'b1', type: 'text', answers: [''], options: [], correct: '' }];
+      this.itemBlanks = [defaultBlank('b1')];
     }
+
+    // Load Numerical & Math Specs
+    this.itemNumeric = numericSpecToEditable(item.numeric);
+    this.itemMath = mathSpecToEditable(item.math);
 
     // Load Pairs & Distractors
     if (item.pairs && item.pairs.length > 0) {
@@ -1186,7 +1241,9 @@ class StudioState {
     this.itemTitle = '';
     this.itemPrompt = '';
     this.itemChoices = this.itemType === 'true_false' ? defaultTrueFalseChoices() : defaultChoices();
-    this.itemBlanks = [{ token: 'b1', type: 'text', answers: [''], options: [], correct: '' }];
+    this.itemBlanks = [defaultBlank('b1')];
+    this.itemNumeric = defaultNumericSpec();
+    this.itemMath = defaultMathSpec();
     this.itemPairs = [{ prompt: '', target: '' }, { prompt: '', target: '' }];
     this.itemDistractors = [];
     this.itemOrderItems = ['', ''];
@@ -1242,7 +1299,7 @@ class StudioState {
     const nextNum = this.itemBlanks.length + 1;
     this.itemBlanks = [
       ...this.itemBlanks,
-      { token: `b${nextNum}`, type: 'text', answers: [''], options: [], correct: '' }
+      defaultBlank(`b${nextNum}`)
     ];
   }
 
@@ -1346,6 +1403,8 @@ class StudioState {
       itemType: this.itemType,
       itemChoices: this.itemChoices,
       itemBlanks: this.itemBlanks,
+      itemNumeric: this.itemNumeric,
+      itemMath: this.itemMath,
       itemPairs: this.itemPairs,
       itemDistractors: this.itemDistractors,
       itemOrderItems: this.itemOrderItems,

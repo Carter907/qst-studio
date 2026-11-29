@@ -1,5 +1,13 @@
 import type { graph, quiz } from '../../wailsjs/go/models';
-import type { EditableBlank, EditableChoice, EditablePair } from './types';
+import type {
+  EditableBlank,
+  EditableChoice,
+  EditableMathSpec,
+  EditableNumericSpec,
+  EditablePair
+} from './types';
+import { parseNumericExpression } from './numericGrading';
+import { stripMathDelimiters } from './mathGrading';
 
 export interface BuilderFormSnapshot {
   editingItemId: string | null;
@@ -8,6 +16,8 @@ export interface BuilderFormSnapshot {
   itemType: string;
   itemChoices: EditableChoice[];
   itemBlanks: EditableBlank[];
+  itemNumeric: EditableNumericSpec;
+  itemMath: EditableMathSpec;
   itemPairs: EditablePair[];
   itemDistractors: string[];
   itemOrderItems: string[];
@@ -19,6 +29,98 @@ export interface BuilderFormSnapshot {
 export type BuildQuizItemResult =
   | { ok: true; item: quiz.QuizItemDTO }
   | { ok: false; error: string };
+
+type BuildSpecResult =
+  | { ok: true; spec: Record<string, any> }
+  | { ok: false; error: string };
+
+export function buildMathSpecPayload(
+  form: EditableMathSpec,
+  contextLabel: string
+): BuildSpecResult {
+  const cleanedAnswers = form.answers
+    .map(a => stripMathDelimiters(a))
+    .filter(a => a !== '');
+
+  if (cleanedAnswers.length === 0) {
+    return { ok: false, error: `${contextLabel}: provide at least one expected math expression.` };
+  }
+
+  const spec: Record<string, any> = {
+    grading_mode: form.gradingMode === 'exact' ? 'exact' : 'equivalent'
+  };
+
+  if (cleanedAnswers.length === 1) {
+    spec.answer = cleanedAnswers[0];
+  } else {
+    spec.answers = cleanedAnswers;
+  }
+
+  const vars = (form.variables || '')
+    .split(',')
+    .map(v => v.trim())
+    .filter(v => v !== '');
+  if (vars.length > 0) {
+    spec.variables = Array.from(new Set(vars));
+  }
+
+  return { ok: true, spec };
+}
+
+export function buildNumericSpecPayload(
+  form: EditableNumericSpec,
+  contextLabel: string
+): BuildSpecResult {
+  const unit = (form.unit || '').trim();
+  const displayAnswer = (form.displayAnswer || '').trim();
+  const spec: Record<string, any> = {};
+
+  if (form.mode === 'range') {
+    const parsedMin = parseNumericExpression(form.min);
+    if (!parsedMin.ok) {
+      return { ok: false, error: `${contextLabel}: invalid minimum value (${parsedMin.error})` };
+    }
+    const parsedMax = parseNumericExpression(form.max);
+    if (!parsedMax.ok) {
+      return { ok: false, error: `${contextLabel}: invalid maximum value (${parsedMax.error})` };
+    }
+    if (parsedMin.value > parsedMax.value) {
+      return { ok: false, error: `${contextLabel}: minimum cannot be greater than maximum.` };
+    }
+    spec.min = parsedMin.value;
+    spec.max = parsedMax.value;
+  } else {
+    const parsedVal = parseNumericExpression(form.value);
+    if (!parsedVal.ok) {
+      return { ok: false, error: `${contextLabel}: invalid target value (${parsedVal.error})` };
+    }
+    spec.value = parsedVal.value;
+
+    const tolRaw = (form.tolerance || '').trim();
+    if (tolRaw !== '') {
+      const parsedTol = parseNumericExpression(tolRaw);
+      if (!parsedTol.ok) {
+        return { ok: false, error: `${contextLabel}: invalid tolerance (${parsedTol.error})` };
+      }
+      if (parsedTol.value < 0) {
+        return { ok: false, error: `${contextLabel}: tolerance cannot be negative.` };
+      }
+      spec.tolerance = parsedTol.value;
+      spec.tolerance_type = form.toleranceType === 'percent' ? 'percent' : 'absolute';
+    } else if (form.toleranceType === 'percent') {
+      return { ok: false, error: `${contextLabel}: percent tolerance requires a tolerance number.` };
+    }
+  }
+
+  if (unit) {
+    spec.unit = unit;
+  }
+  if (displayAnswer) {
+    spec.display_answer = displayAnswer;
+  }
+
+  return { ok: true, spec };
+}
 
 /**
  * Validates the question builder form state and constructs a QuizItemDTO payload.
@@ -79,6 +181,18 @@ export function buildQuizItemPayload(
           return { ok: false, error: `Dropdown [${tok}] must have one of its options selected as correct.` };
         }
         blanksMap[tok] = { type: 'dropdown', options: opts, correct: b.correct };
+      } else if (b.type === 'numeric') {
+        const builtSpec = buildNumericSpecPayload(b.numeric, `Numeric blank [${tok}]`);
+        if (!builtSpec.ok) {
+          return { ok: false, error: builtSpec.error };
+        }
+        blanksMap[tok] = { type: 'numeric', ...builtSpec.spec };
+      } else if (b.type === 'math') {
+        const builtSpec = buildMathSpecPayload(b.math, `Math blank [${tok}]`);
+        if (!builtSpec.ok) {
+          return { ok: false, error: builtSpec.error };
+        }
+        blanksMap[tok] = { type: 'math', ...builtSpec.spec };
       } else {
         const answers = b.answers.map(a => a.trim()).filter(a => a !== '');
         if (answers.length === 0) {
@@ -91,6 +205,26 @@ export function buildQuizItemPayload(
       return { ok: false, error: 'Fill-in-the-blank requires at least one blank definition (e.g. [b1]).' };
     }
     newItem.blanks = blanksMap;
+  } else if (form.itemType === 'numerical') {
+    const builtSpec = buildNumericSpecPayload(form.itemNumeric, 'Numerical answer');
+    if (!builtSpec.ok) {
+      return { ok: false, error: builtSpec.error };
+    }
+    newItem.numeric = builtSpec.spec as quiz.NumericSpecDTO;
+    const sol = form.itemSolution.trim();
+    if (sol) {
+      newItem.solution = sol;
+    }
+  } else if (form.itemType === 'math_expression') {
+    const builtSpec = buildMathSpecPayload(form.itemMath, 'Math expression');
+    if (!builtSpec.ok) {
+      return { ok: false, error: builtSpec.error };
+    }
+    newItem.math = builtSpec.spec as quiz.MathSpecDTO;
+    const sol = form.itemSolution.trim();
+    if (sol) {
+      newItem.solution = sol;
+    }
   } else if (form.itemType === 'matching') {
     const cleanPairs = form.itemPairs
       .map(p => ({ prompt: p.prompt.trim(), target: p.target.trim() }))

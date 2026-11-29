@@ -10,6 +10,7 @@ export type AnchorTiming = 'after_check' | 'always';
 export interface PracticeResultState {
   isCorrect: boolean;
   feedback?: string;
+  blankResults?: Record<string, boolean>;
 }
 
 export interface CardSnapshot {
@@ -32,12 +33,69 @@ export interface EditableChoice {
   feedback: string;
 }
 
+export type NumericMode = 'value' | 'range';
+export type NumericToleranceType = 'absolute' | 'percent';
+
+export interface EditableNumericSpec {
+  mode: NumericMode;
+  value: string;
+  tolerance: string;
+  toleranceType: NumericToleranceType;
+  min: string;
+  max: string;
+  unit: string;
+  displayAnswer: string;
+}
+
+export function defaultNumericSpec(): EditableNumericSpec {
+  return {
+    mode: 'value',
+    value: '',
+    tolerance: '',
+    toleranceType: 'absolute',
+    min: '',
+    max: '',
+    unit: '',
+    displayAnswer: ''
+  };
+}
+
+export type MathGradingMode = 'equivalent' | 'exact';
+
+export interface EditableMathSpec {
+  answers: string[];
+  gradingMode: MathGradingMode;
+  variables: string;
+}
+
+export function defaultMathSpec(): EditableMathSpec {
+  return {
+    answers: [''],
+    gradingMode: 'equivalent',
+    variables: ''
+  };
+}
+
 export interface EditableBlank {
   token: string;
-  type: 'text' | 'dropdown';
+  type: 'text' | 'dropdown' | 'numeric' | 'math';
   answers: string[];
   options: string[];
   correct: string;
+  numeric: EditableNumericSpec;
+  math: EditableMathSpec;
+}
+
+export function defaultBlank(token = 'b1'): EditableBlank {
+  return {
+    token,
+    type: 'text',
+    answers: [''],
+    options: ['', ''],
+    correct: '',
+    numeric: defaultNumericSpec(),
+    math: defaultMathSpec()
+  };
 }
 
 export interface EditablePair {
