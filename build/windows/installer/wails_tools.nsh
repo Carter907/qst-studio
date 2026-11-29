@@ -8,16 +8,16 @@
     !define INFO_PROJECTNAME "qst-studio"
 !endif
 !ifndef INFO_COMPANYNAME
-    !define INFO_COMPANYNAME "qst-studio"
+    !define INFO_COMPANYNAME "Carter"
 !endif
 !ifndef INFO_PRODUCTNAME
-    !define INFO_PRODUCTNAME "qst-studio"
+    !define INFO_PRODUCTNAME "Quest Studio"
 !endif
 !ifndef INFO_PRODUCTVERSION
-    !define INFO_PRODUCTVERSION "1.0.0"
+    !define INFO_PRODUCTVERSION "0.1.0"
 !endif
 !ifndef INFO_COPYRIGHT
-    !define INFO_COPYRIGHT "Copyright........."
+    !define INFO_COPYRIGHT "Copyright © 2026 Carter. Licensed under GPL-3.0-or-later."
 !endif
 !ifndef PRODUCT_EXECUTABLE
     !define PRODUCT_EXECUTABLE "${INFO_PROJECTNAME}.exe"
