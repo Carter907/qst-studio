@@ -37,6 +37,13 @@
         action: () => studio.handleNativeFolderPick()
       },
       {
+        id: 'act-reload-workspace',
+        label: 'Reload Workspace from Disk',
+        category: 'action',
+        detail: 'Ctrl+R',
+        action: () => studio.refreshWorkspace({ graph: true, items: true, quizzes: true }, false)
+      },
+      {
         id: 'act-mode-toggle',
         label: studio.workspaceMode === 'quizzes' ? 'Mode: Switch to Graph Workspace' : 'Mode: Switch to Standalone Quizzes',
         category: 'action',
@@ -79,6 +86,15 @@
         action: () => {
           studio.activeRightTab = 'questions';
           studio.rightPaneOpen = true;
+        }
+      },
+      {
+        id: 'act-tab-practice',
+        label: 'Right Panel: Show Practice',
+        category: 'action',
+        action: () => {
+          studio.setWorkspaceMode('graph');
+          studio.openPracticeTab();
         }
       },
       {

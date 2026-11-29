@@ -24,9 +24,13 @@ import {
   type RightTab,
   type PracticeScope,
   type WorkspaceMode,
+  type DeckStatusFilter,
   type QuizDeckFilter,
+  type SessionStage,
   type QuizStage,
+  type CardSnapshot,
   type QuizCardSnapshot,
+  type AnchorTiming,
   type PracticeResultState,
   type EditableChoice,
   type EditableBlank,
@@ -34,19 +38,22 @@ import {
   type BuilderNotice,
   defaultChoices,
   defaultTrueFalseChoices,
-  getQuizRecordKey,
-  shuffleArray
+  getQuizRecordKey
 } from './stores/types';
-import { initPracticeAnswer, gradePracticeAnswer } from './stores/practiceGrading';
+import { SessionRunner } from './stores/sessionRunner.svelte';
 import { buildQuizItemPayload } from './stores/builderHelpers';
 
 export type {
   RightTab,
   PracticeScope,
   WorkspaceMode,
+  DeckStatusFilter,
   QuizDeckFilter,
+  SessionStage,
   QuizStage,
+  CardSnapshot,
   QuizCardSnapshot,
+  AnchorTiming,
   PracticeResultState,
   EditableChoice,
   EditableBlank,
@@ -54,9 +61,60 @@ export type {
   BuilderNotice
 };
 
+const PREF_KEYS = {
+  practiceFilter: 'qst_studio_practice_filter',
+  practiceShuffled: 'qst_studio_practice_shuffled',
+  practiceAnchorTiming: 'qst_studio_practice_anchor_timing',
+  quizFilter: 'qst_studio_quiz_filter',
+  quizShuffled: 'qst_studio_quiz_shuffled'
+} as const;
+
+function readStorage(key: string): string | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage.getItem(key);
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+function writeStorage(key: string, value: string) {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(key, value);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function parseDeckFilter(raw: string | null): DeckStatusFilter {
+  if (raw === 'unseen' || raw === 'needs_review' || raw === 'all') {
+    return raw;
+  }
+  return 'all';
+}
+
+function parseAnchorTiming(raw: string | null): AnchorTiming {
+  if (raw === 'always' || raw === 'after_check') {
+    return raw;
+  }
+  return 'after_check';
+}
+
+export interface WorkspaceChangeFlags {
+  graph?: boolean;
+  items?: boolean;
+  quizzes?: boolean;
+}
+
 class StudioState {
   // Workspace State
   graphDir = $state('');
+  private refreshInFlight = false;
+  private pendingRefresh: WorkspaceChangeFlags | null = null;
   graph = $state<graph.GraphDTO | null>(null);
   recentGraphs = $state<string[]>([]);
   workspaceMode = $state<WorkspaceMode>('graph');
@@ -107,12 +165,10 @@ class StudioState {
   practiceAnchorGuideId = $state<string>('');
   practiceTourName = $state<string>('');
   practiceFilterScopes = $state<string[]>([]);
-  practiceDeck = $state<quiz.QuizItemDTO[]>([]);
-  practiceIndex = $state<number>(0);
-  practiceSessionScore = $state<{ correct: number; total: number }>({ correct: 0, total: 0 });
-  practiceAnswer = $state<any>({});
-  practiceChecked = $state<boolean>(false);
-  practiceResult = $state<PracticeResultState | null>(null);
+  practicePool = $state<quiz.QuizItemDTO[]>([]);
+  practiceAnchorTiming = $state<AnchorTiming>('after_check');
+  practiceSourcePeeked = $state<boolean>(false);
+  practiceSession = new SessionRunner();
 
   // Standalone Quizzes State
   standaloneQuizzes = $state<quizzes.StandaloneQuizSummaryDTO[]>([]);
@@ -120,27 +176,111 @@ class StudioState {
   selectedQuizId = $state<string>('');
   selectedQuiz = $state<quizzes.StandaloneQuizDetailDTO | null>(null);
   quizHistory = $state<Record<string, practice.QuizPracticeRecordDTO>>({});
-  quizStage = $state<QuizStage>('overview');
-  quizDeck = $state<quiz.QuizItemDTO[]>([]);
-  quizIndex = $state<number>(0);
-  quizFilter = $state<QuizDeckFilter>('all');
-  quizShuffled = $state<boolean>(false);
-  quizSessionScore = $state<{ correct: number; total: number }>({ correct: 0, total: 0 });
-  quizMissedIds = $state<string[]>([]);
-  quizRunSnapshots = $state<Record<number, QuizCardSnapshot>>({});
-  quizAnswer = $state<any>({});
-  quizChecked = $state<boolean>(false);
-  quizResult = $state<PracticeResultState | null>(null);
+  quizSession = new SessionRunner();
 
   // Zoom & UI Scaling State
   zoomLevel = $state<number>(100);
 
+  // --- Practice Session Getters / Setters ---
+  get practiceStage(): SessionStage {
+    return this.practiceSession.stage;
+  }
+  get practiceDeck(): quiz.QuizItemDTO[] {
+    return this.practiceSession.deck;
+  }
+  get practiceIndex(): number {
+    return this.practiceSession.index;
+  }
+  get practiceFilter(): DeckStatusFilter {
+    return this.practiceSession.filter;
+  }
+  set practiceFilter(val: DeckStatusFilter) {
+    this.practiceSession.filter = val;
+    writeStorage(PREF_KEYS.practiceFilter, val);
+  }
+  get practiceShuffled(): boolean {
+    return this.practiceSession.shuffled;
+  }
+  set practiceShuffled(val: boolean) {
+    this.practiceSession.shuffled = val;
+    writeStorage(PREF_KEYS.practiceShuffled, String(val));
+  }
+  get practiceSessionScore() {
+    return this.practiceSession.sessionScore;
+  }
+  get practiceMissedIds(): string[] {
+    return this.practiceSession.missedIds;
+  }
+  get practiceAnswer() {
+    return this.practiceSession.answer;
+  }
+  get practiceChecked(): boolean {
+    return this.practiceSession.checked;
+  }
+  get practiceResult(): PracticeResultState | null {
+    return this.practiceSession.result;
+  }
+
+  setPracticeAnchorTiming(val: AnchorTiming) {
+    this.practiceAnchorTiming = val;
+    writeStorage(PREF_KEYS.practiceAnchorTiming, val);
+  }
+
+  // --- Quiz Session Getters / Setters ---
+  get quizStage(): QuizStage {
+    return this.quizSession.stage;
+  }
+  get quizDeck(): quiz.QuizItemDTO[] {
+    return this.quizSession.deck;
+  }
+  get quizIndex(): number {
+    return this.quizSession.index;
+  }
+  get quizFilter(): QuizDeckFilter {
+    return this.quizSession.filter;
+  }
+  set quizFilter(val: QuizDeckFilter) {
+    this.quizSession.filter = val;
+    writeStorage(PREF_KEYS.quizFilter, val);
+  }
+  get quizShuffled(): boolean {
+    return this.quizSession.shuffled;
+  }
+  set quizShuffled(val: boolean) {
+    this.quizSession.shuffled = val;
+    writeStorage(PREF_KEYS.quizShuffled, String(val));
+  }
+  get quizSessionScore() {
+    return this.quizSession.sessionScore;
+  }
+  get quizMissedIds(): string[] {
+    return this.quizSession.missedIds;
+  }
+  get quizAnswer() {
+    return this.quizSession.answer;
+  }
+  get quizChecked(): boolean {
+    return this.quizSession.checked;
+  }
+  get quizResult(): PracticeResultState | null {
+    return this.quizSession.result;
+  }
+
   async init() {
     this.initZoom();
+    this.initPreferences();
     await this.loadRecents();
     if (this.recentGraphs.length > 0) {
       await this.handleLoadGraph(this.recentGraphs[0]);
     }
+  }
+
+  initPreferences() {
+    this.practiceSession.filter = parseDeckFilter(readStorage(PREF_KEYS.practiceFilter));
+    this.practiceSession.shuffled = readStorage(PREF_KEYS.practiceShuffled) === 'true';
+    this.practiceAnchorTiming = parseAnchorTiming(readStorage(PREF_KEYS.practiceAnchorTiming));
+    this.quizSession.filter = parseDeckFilter(readStorage(PREF_KEYS.quizFilter));
+    this.quizSession.shuffled = readStorage(PREF_KEYS.quizShuffled) === 'true';
   }
 
   initZoom() {
@@ -214,26 +354,174 @@ class StudioState {
       await this.loadRecents();
       await this.loadPracticeHistory();
       await this.loadQuizHistory();
+      this.practiceSession.resetToOverview();
+      this.practicePool = [];
+      this.practiceSourcePeeked = false;
       this.selectedQuizId = '';
       this.selectedQuiz = null;
-      this.quizStage = 'overview';
       this.quizSidebarOpen = true;
-      this.quizDeck = [];
-      this.quizRunSnapshots = {};
-      this.quizMissedIds = [];
+      this.quizSession.resetToOverview();
       await this.loadStandaloneQuizzes(true);
       if (this.graph && this.graph.guides.length > 0) {
         this.practiceAnchorGuideId = this.graph.guides[0].id;
         await this.selectGuide(this.graph.guides[0].id);
+        await this.refreshPracticePool();
       } else {
         this.selectedGuideId = '';
         this.selectedGuide = null;
         this.practiceAnchorGuideId = '';
-        this.practiceDeck = [];
+        this.practicePool = [];
       }
       this.statusMessage = `Loaded "${this.graph?.title}" (${this.graph?.guides.length} guides)`;
     } catch (err: any) {
       this.statusMessage = `Error: ${err}`;
+    }
+  }
+
+  /**
+   * Non-destructively reloads changed parts of the open workspace from disk.
+   * Preserves the active guide, unsaved Question Builder drafts, and any running Practice/Quiz session.
+   */
+  async refreshWorkspace(
+    changes: WorkspaceChangeFlags = { graph: true, items: true, quizzes: true },
+    silent = false
+  ) {
+    if (!this.graphDir) return;
+
+    if (this.refreshInFlight) {
+      this.pendingRefresh = {
+        graph: Boolean(this.pendingRefresh?.graph || changes.graph),
+        items: Boolean(this.pendingRefresh?.items || changes.items),
+        quizzes: Boolean(this.pendingRefresh?.quizzes || changes.quizzes)
+      };
+      return;
+    }
+
+    this.refreshInFlight = true;
+    try {
+      const updatedParts: string[] = [];
+
+      if (changes.graph) {
+        const updatedGraph = await LoadGraph(this.graphDir);
+        this.graph = updatedGraph;
+
+        const validScopes = new Set(updatedGraph.scopes || []);
+        if (this.practiceFilterScopes.length > 0) {
+          this.practiceFilterScopes = this.practiceFilterScopes.filter(s => validScopes.has(s));
+        }
+        const tours = updatedGraph.tours || [];
+        if (this.practiceScope === 'tour' && tours.length === 0) {
+          this.practiceScope = 'guide';
+          this.practiceTourName = '';
+        } else if (tours.length > 0 && !tours.some(t => t.name === this.practiceTourName)) {
+          this.practiceTourName = tours[0].name;
+        }
+
+        const guideStillExists = Boolean(
+          this.selectedGuideId && updatedGraph.guides.some(g => g.id === this.selectedGuideId)
+        );
+        if (guideStillExists) {
+          this.selectedGuide = await GetGuide(this.graphDir, this.selectedGuideId);
+          this.guideBodyLines = this.selectedGuide?.body ? this.selectedGuide.body.split('\n') : [];
+          this.guideRenderedBlocks = parseMarkdownBlocksWithLines(this.selectedGuide?.body || '');
+          this.learningPath = await GetLearningPath(this.graphDir, this.selectedGuideId);
+          this.quizItems = await GetQuizItems(this.graphDir, this.selectedGuideId);
+
+          // Clamp active line selection if the guide became shorter
+          const maxLine = this.guideBodyLines.length;
+          if (maxLine === 0) {
+            this.startLine = null;
+            this.endLine = null;
+          } else {
+            if (this.startLine !== null && this.startLine > maxLine) {
+              this.startLine = maxLine;
+            }
+            if (this.endLine !== null && this.endLine > maxLine) {
+              this.endLine = maxLine;
+            }
+          }
+        } else if (updatedGraph.guides.length > 0) {
+          await this.selectGuide(updatedGraph.guides[0].id, {
+            preservePractice: this.practiceSession.stage === 'running'
+          });
+        } else {
+          this.selectedGuideId = '';
+          this.selectedGuide = null;
+          this.guideBodyLines = [];
+          this.guideRenderedBlocks = [];
+          this.learningPath = [];
+          this.quizItems = [];
+          this.startLine = null;
+          this.endLine = null;
+        }
+
+        if (this.practiceSession.stage !== 'running') {
+          await this.refreshPracticePool();
+        }
+        updatedParts.push('graph');
+      } else if (changes.items) {
+        if (this.selectedGuideId) {
+          this.quizItems = await GetQuizItems(this.graphDir, this.selectedGuideId);
+        }
+        if (this.practiceSession.stage !== 'running') {
+          await this.refreshPracticePool();
+        }
+        updatedParts.push('items');
+      }
+
+      if (changes.quizzes) {
+        await this.refreshStandaloneQuizzesInPlace();
+        updatedParts.push('quizzes');
+      }
+
+      if (updatedParts.length > 0) {
+        this.statusMessage = silent
+          ? `Synced ${updatedParts.join(', ')} from disk`
+          : `Reloaded workspace (${this.graph?.guides.length || 0} guides, ${this.standaloneQuizzes.length} quizzes)`;
+      }
+    } catch (err: any) {
+      this.statusMessage = `Reload error: ${err}`;
+    } finally {
+      this.refreshInFlight = false;
+      if (this.pendingRefresh) {
+        const next = this.pendingRefresh;
+        this.pendingRefresh = null;
+        void this.refreshWorkspace(next, true);
+      }
+    }
+  }
+
+  private async refreshStandaloneQuizzesInPlace() {
+    if (!this.graphDir) return;
+    try {
+      this.standaloneQuizzesError = '';
+      this.standaloneQuizzes = await ListStandaloneQuizzes(this.graphDir);
+
+      // Do not disturb an active running quiz session; sidebar list & TopBar count still update
+      if (this.quizSession.stage === 'running') {
+        return;
+      }
+
+      if (this.standaloneQuizzes.length === 0) {
+        this.selectedQuizId = '';
+        this.selectedQuiz = null;
+        this.quizSession.resetToOverview();
+        return;
+      }
+
+      const stillExists = this.standaloneQuizzes.some(q => q.id === this.selectedQuizId);
+      if (stillExists) {
+        this.selectedQuiz = await GetStandaloneQuiz(this.graphDir, this.selectedQuizId);
+      } else {
+        await this.selectStandaloneQuiz(this.standaloneQuizzes[0].id);
+      }
+    } catch (err: any) {
+      this.standaloneQuizzesError = `${err}`;
+      if (this.quizSession.stage !== 'running') {
+        this.standaloneQuizzes = [];
+        this.selectedQuiz = null;
+        this.quizSession.resetToOverview();
+      }
     }
   }
 
@@ -269,7 +557,7 @@ class StudioState {
       if (this.standaloneQuizzes.length === 0) {
         this.selectedQuizId = '';
         this.selectedQuiz = null;
-        this.quizDeck = [];
+        this.quizSession.resetToOverview();
         return;
       }
       const stillExists = this.standaloneQuizzes.some(q => q.id === this.selectedQuizId);
@@ -280,13 +568,13 @@ class StudioState {
       } else {
         this.selectedQuizId = '';
         this.selectedQuiz = null;
-        this.quizDeck = [];
+        this.quizSession.resetToOverview();
       }
     } catch (err: any) {
       this.standaloneQuizzes = [];
       this.standaloneQuizzesError = `${err}`;
       this.selectedQuiz = null;
-      this.quizDeck = [];
+      this.quizSession.resetToOverview();
     }
   }
 
@@ -306,120 +594,73 @@ class StudioState {
       this.standaloneQuizzesError = '';
       this.selectedQuizId = quizID;
       this.selectedQuiz = await GetStandaloneQuiz(this.graphDir, quizID);
-      this.quizStage = 'overview';
       this.quizSidebarOpen = true;
-      this.quizDeck = [];
-      this.quizRunSnapshots = {};
-      this.quizMissedIds = [];
-      this.quizSessionScore = { correct: 0, total: 0 };
+      this.quizSession.resetToOverview();
     } catch (err: any) {
       this.selectedQuiz = null;
-      this.quizDeck = [];
-      this.quizStage = 'overview';
+      this.quizSession.resetToOverview();
       this.standaloneQuizzesError = `${err}`;
       this.statusMessage = `Failed to load quiz: ${err}`;
     }
   }
 
+  private getQuizHistoryRecord = (item: quiz.QuizItemDTO) => {
+    return this.quizHistory[getQuizRecordKey(this.selectedQuizId, item.id)];
+  };
+
   getFilteredQuizItems(filter: QuizDeckFilter = this.quizFilter): quiz.QuizItemDTO[] {
-    const allItems = this.selectedQuiz?.items || [];
-    return allItems.filter(item => {
-      if (filter === 'all') return true;
-      const rec = this.quizHistory[getQuizRecordKey(this.selectedQuizId, item.id)];
-      if (filter === 'unseen') {
-        return !rec || rec.attempts === 0;
-      }
-      return Boolean(rec && rec.attempts > 0 && !rec.last_correct);
-    });
+    return this.quizSession.getFilteredItems(
+      this.selectedQuiz?.items || [],
+      this.getQuizHistoryRecord,
+      filter
+    );
+  }
+
+  getQuizMasteredCount(): number {
+    return this.quizSession.getMasteredCount(
+      this.selectedQuiz?.items || [],
+      this.getQuizHistoryRecord
+    );
   }
 
   startQuizRun(itemsOverride?: quiz.QuizItemDTO[]) {
     const baseItems = itemsOverride ?? this.getFilteredQuizItems(this.quizFilter);
-    if (baseItems.length === 0) return;
-    this.quizDeck = this.quizShuffled ? shuffleArray(baseItems) : [...baseItems];
-    this.quizIndex = 0;
-    this.quizSessionScore = { correct: 0, total: 0 };
-    this.quizMissedIds = [];
-    this.quizRunSnapshots = {};
-    this.quizStage = 'running';
+    if (!this.quizSession.startRun(baseItems)) return;
     this.quizSidebarOpen = false;
-    this.loadQuizCardAt(0);
+  }
+
+  restartQuizRun() {
+    if (!this.quizSession.restartRun()) return;
+    this.quizSidebarOpen = false;
   }
 
   retryMissedQuestions() {
-    if (!this.selectedQuiz || this.quizMissedIds.length === 0) return;
-    const missedSet = new Set(this.quizMissedIds);
-    const missedItems = this.selectedQuiz.items.filter(it => missedSet.has(it.id));
-    this.startQuizRun(missedItems);
+    if (!this.selectedQuiz) return;
+    if (!this.quizSession.retryMissed(this.selectedQuiz.items)) return;
+    this.quizSidebarOpen = false;
   }
 
   exitQuizRun() {
-    this.quizStage = 'overview';
+    this.quizSession.exitRun();
     this.quizSidebarOpen = true;
   }
 
   finishQuizRun() {
-    this.saveCurrentQuizSnapshot();
-    this.quizStage = 'summary';
+    this.quizSession.finishRun();
     this.quizSidebarOpen = true;
   }
 
-  private saveCurrentQuizSnapshot() {
-    if (this.quizDeck.length === 0) return;
-    this.quizRunSnapshots = {
-      ...this.quizRunSnapshots,
-      [this.quizIndex]: {
-        answer: this.quizAnswer,
-        checked: this.quizChecked,
-        result: this.quizResult
-      }
-    };
-  }
-
-  private loadQuizCardAt(index: number) {
-    const card = this.quizDeck[index];
-    const existing = this.quizRunSnapshots[index];
-    if (existing) {
-      this.quizAnswer = existing.answer;
-      this.quizChecked = existing.checked;
-      this.quizResult = existing.result;
-      return;
-    }
-    this.quizChecked = false;
-    this.quizResult = null;
-    this.quizAnswer = card ? initPracticeAnswer(card) : {};
-  }
-
   nextQuizCard() {
-    if (this.quizIndex < this.quizDeck.length - 1) {
-      this.saveCurrentQuizSnapshot();
-      this.quizIndex++;
-      this.loadQuizCardAt(this.quizIndex);
-    }
+    this.quizSession.nextCard();
   }
 
   prevQuizCard() {
-    if (this.quizIndex > 0) {
-      this.saveCurrentQuizSnapshot();
-      this.quizIndex--;
-      this.loadQuizCardAt(this.quizIndex);
-    }
+    this.quizSession.prevCard();
   }
 
-  private async recordQuizOutcome(card: quiz.QuizItemDTO, isCorrect: boolean, feedback?: string) {
-    this.quizChecked = true;
-    this.quizResult = { isCorrect, feedback };
-    this.quizSessionScore = {
-      correct: this.quizSessionScore.correct + (isCorrect ? 1 : 0),
-      total: this.quizSessionScore.total + 1
-    };
-    if (!isCorrect && !this.quizMissedIds.includes(card.id)) {
-      this.quizMissedIds = [...this.quizMissedIds, card.id];
-    }
-    this.saveCurrentQuizSnapshot();
-
+  private async persistQuizAttempt(itemID: string, isCorrect: boolean) {
     try {
-      await RecordQuizAttempt(this.graphDir, this.selectedQuizId, card.id, isCorrect);
+      await RecordQuizAttempt(this.graphDir, this.selectedQuizId, itemID, isCorrect);
       await this.loadQuizHistory();
     } catch (err: any) {
       this.statusMessage = `Quiz record error: ${err}`;
@@ -427,26 +668,17 @@ class StudioState {
   }
 
   async submitQuizAnswer() {
-    const card = this.quizDeck[this.quizIndex];
-    if (!card || this.quizChecked) return;
-
-    const result = gradePracticeAnswer(card, this.quizAnswer);
-    if (result.selfGraded) {
-      this.quizAnswer.revealed = true;
-      return;
+    const outcome = this.quizSession.submitAnswer();
+    if (outcome.kind === 'recorded') {
+      await this.persistQuizAttempt(outcome.card.id, outcome.isCorrect);
     }
-
-    await this.recordQuizOutcome(card, result.isCorrect, result.feedback);
   }
 
   async selfGradeQuizEssay(understood: boolean) {
-    const card = this.quizDeck[this.quizIndex];
-    if (!card) return;
-    await this.recordQuizOutcome(
-      card,
-      understood,
-      understood ? 'Marked as Understood' : 'Marked for Review'
-    );
+    const card = this.quizSession.selfGradeEssay(understood);
+    if (card) {
+      await this.persistQuizAttempt(card.id, understood);
+    }
   }
 
   async jumpToRelatedGuide(guideID: string) {
@@ -507,8 +739,11 @@ class StudioState {
       this.startLine = null;
       this.endLine = null;
     }
+    const practiceRunning = this.practiceSession.stage === 'running';
     if (!preservePractice) {
-      this.practiceAnchorGuideId = id;
+      if (!practiceRunning) {
+        this.practiceAnchorGuideId = id;
+      }
       if (guideChanged) {
         this.resetBuilderForm(true);
       }
@@ -521,14 +756,17 @@ class StudioState {
       this.quizItems = await GetQuizItems(this.graphDir, id);
       this.learningPath = await GetLearningPath(this.graphDir, id);
 
-      // Rebuild guide-anchored practice decks when user manually switches guides
+      // Update Overview/Summary pool when manually switching guides, but lock active Running sessions
       if (
         !preservePractice &&
-        this.activeRightTab === 'practice' &&
+        !practiceRunning &&
         this.practiceScope !== 'graph' &&
         this.practiceScope !== 'tour'
       ) {
-        await this.buildPracticeDeck(this.practiceScope, id);
+        if (this.practiceSession.stage === 'summary') {
+          this.practiceSession.exitRun();
+        }
+        await this.refreshPracticePool();
       }
     } catch (err: any) {
       this.statusMessage = `Failed to load guide: ${err}`;
@@ -586,19 +824,73 @@ class StudioState {
 
   // --- PRACTICE RUNNER METHODS ---
 
-  async openPracticeTab(scope: PracticeScope = this.practiceScope, anchorGuideId?: string) {
-    this.activeRightTab = 'practice';
-    this.rightPaneOpen = true;
-    await this.buildPracticeDeck(scope, anchorGuideId);
+  private getPracticeHistoryRecord = (item: quiz.QuizItemDTO) => {
+    return this.practiceHistory[item.id];
+  };
+
+  getFilteredPracticeItems(filter: DeckStatusFilter = this.practiceFilter): quiz.QuizItemDTO[] {
+    return this.practiceSession.getFilteredItems(
+      this.practicePool,
+      this.getPracticeHistoryRecord,
+      filter
+    );
   }
 
-  async buildPracticeDeck(scope: PracticeScope, anchorGuideId?: string) {
-    this.practiceScope = scope;
-    this.practiceIndex = 0;
-    this.practiceChecked = false;
-    this.practiceResult = null;
-    this.practiceSessionScore = { correct: 0, total: 0 };
+  getPracticeMasteredCount(): number {
+    return this.practiceSession.getMasteredCount(
+      this.practicePool,
+      this.getPracticeHistoryRecord
+    );
+  }
 
+  getPracticeMissedItems(): quiz.QuizItemDTO[] {
+    return this.practiceSession.getMissedItems(this.practicePool);
+  }
+
+  async openPracticeTab(
+    scope?: PracticeScope,
+    anchorGuideId?: string,
+    options?: { forceOverview?: boolean }
+  ) {
+    const forceOverview = options?.forceOverview ?? false;
+    this.activeRightTab = 'practice';
+    this.rightPaneOpen = true;
+
+    // Resume an active running session when switching back via the Practice tab
+    if (!forceOverview && this.practiceSession.stage === 'running') {
+      return;
+    }
+
+    if (forceOverview) {
+      this.practiceSession.exitRun();
+    }
+    if (scope) {
+      this.practiceScope = scope;
+    }
+    if (anchorGuideId) {
+      this.practiceAnchorGuideId = anchorGuideId;
+    } else if (!this.practiceAnchorGuideId && this.selectedGuideId) {
+      this.practiceAnchorGuideId = this.selectedGuideId;
+    }
+
+    await this.refreshPracticePool();
+  }
+
+  async setPracticeScope(scope: PracticeScope, anchorGuideId?: string) {
+    this.practiceScope = scope;
+    if (anchorGuideId) {
+      this.practiceAnchorGuideId = anchorGuideId;
+    } else if (scope !== 'graph' && scope !== 'tour' && this.selectedGuideId) {
+      this.practiceAnchorGuideId = this.selectedGuideId;
+    }
+    if (this.practiceSession.stage !== 'overview') {
+      this.practiceSession.exitRun();
+    }
+    await this.refreshPracticePool();
+  }
+
+  async refreshPracticePool() {
+    const scope = this.practiceScope;
     if (scope === 'tour') {
       const tours = this.graph?.tours || [];
       if (!tours.some(t => t.name === this.practiceTourName)) {
@@ -606,16 +898,16 @@ class StudioState {
       }
     }
 
-    const anchor = anchorGuideId ?? (this.practiceAnchorGuideId || this.selectedGuideId);
+    const anchor = this.practiceAnchorGuideId || this.selectedGuideId;
     if (scope !== 'graph' && scope !== 'tour' && anchor) {
       this.practiceAnchorGuideId = anchor;
     }
 
     if (scope === 'guide' && anchor === this.selectedGuideId && this.practiceFilterScopes.length === 0) {
-      this.practiceDeck = [...this.quizItems];
+      this.practicePool = [...this.quizItems];
     } else if (this.graphDir && (scope === 'graph' || (scope === 'tour' && !!this.practiceTourName) || !!anchor)) {
       try {
-        this.practiceDeck = await GetPracticeDeck(
+        this.practicePool = await GetPracticeDeck(
           this.graphDir,
           quiz.PracticeDeckOptions.createFrom({
             scope,
@@ -626,19 +918,16 @@ class StudioState {
         );
       } catch (err: any) {
         this.statusMessage = `Practice deck error: ${err}`;
-        this.practiceDeck = scope === 'guide' && this.practiceFilterScopes.length === 0 ? [...this.quizItems] : [];
+        this.practicePool = scope === 'guide' && this.practiceFilterScopes.length === 0 ? [...this.quizItems] : [];
       }
     } else {
-      this.practiceDeck = [];
+      this.practicePool = [];
     }
-
-    this.resetPracticeCardAnswer();
-    await this.syncPracticeCardAnchor();
   }
 
   async selectPracticeTour(tourName: string) {
     this.practiceTourName = tourName;
-    await this.buildPracticeDeck('tour');
+    await this.setPracticeScope('tour');
   }
 
   async togglePracticeScopeFilter(scopeName: string) {
@@ -647,18 +936,64 @@ class StudioState {
     } else {
       this.practiceFilterScopes = [...this.practiceFilterScopes, scopeName];
     }
-    await this.buildPracticeDeck(this.practiceScope);
+    await this.refreshPracticePool();
   }
 
   async clearPracticeScopeFilters() {
     if (this.practiceFilterScopes.length === 0) return;
     this.practiceFilterScopes = [];
-    await this.buildPracticeDeck(this.practiceScope);
+    await this.refreshPracticePool();
   }
 
-  async syncPracticeCardAnchor() {
-    const current = this.practiceDeck[this.practiceIndex];
+  async startPracticeRun(itemsOverride?: quiz.QuizItemDTO[]) {
+    const baseItems = itemsOverride ?? this.getFilteredPracticeItems(this.practiceFilter);
+    if (!this.practiceSession.startRun(baseItems)) return;
+    this.practiceSourcePeeked = false;
+    await this.syncPracticeCardAnchor();
+  }
+
+  async restartPracticeRun() {
+    if (!this.practiceSession.restartRun()) return;
+    this.practiceSourcePeeked = false;
+    await this.syncPracticeCardAnchor();
+  }
+
+  async retryMissedPracticeQuestions() {
+    if (!this.practiceSession.retryMissed(this.practicePool)) return;
+    this.practiceSourcePeeked = false;
+    await this.syncPracticeCardAnchor();
+  }
+
+  async exitPracticeRun() {
+    this.practiceSession.exitRun();
+    this.practiceSourcePeeked = false;
+    if (this.practiceScope !== 'graph' && this.practiceScope !== 'tour' && !this.practiceAnchorGuideId && this.selectedGuideId) {
+      this.practiceAnchorGuideId = this.selectedGuideId;
+    }
+    await this.refreshPracticePool();
+  }
+
+  finishPracticeRun() {
+    this.practiceSession.finishRun();
+    this.practiceSourcePeeked = false;
+  }
+
+  async syncPracticeCardAnchor(force = false) {
+    const current = this.practiceSession.currentCard;
     if (!current) {
+      this.startLine = null;
+      this.endLine = null;
+      return;
+    }
+
+    const shouldReveal =
+      force ||
+      this.practiceAnchorTiming === 'always' ||
+      this.practiceSession.checked ||
+      this.practiceSourcePeeked;
+
+    if (!shouldReveal) {
+      // Clear any previous card's highlight to prevent spoilers until graded or peeked
       this.startLine = null;
       this.endLine = null;
       return;
@@ -677,81 +1012,101 @@ class StudioState {
     }
   }
 
-  resetPracticeCardAnswer() {
-    const current = this.practiceDeck[this.practiceIndex];
-    this.practiceChecked = false;
-    this.practiceResult = null;
-    this.practiceAnswer = current ? initPracticeAnswer(current) : {};
+  async peekPracticeSource() {
+    this.practiceSourcePeeked = true;
+    await this.syncPracticeCardAnchor(true);
   }
 
-  async shufflePracticeDeck() {
-    this.practiceDeck = shuffleArray(this.practiceDeck);
-    this.practiceIndex = 0;
-    this.resetPracticeCardAnswer();
-    await this.syncPracticeCardAnchor();
+  async jumpToPracticeCardSource(item: quiz.QuizItemDTO) {
+    if (!item) return;
+    this.workspaceMode = 'graph';
+    if (item.guide_id && item.guide_id !== this.selectedGuideId) {
+      await this.selectGuide(item.guide_id, { preservePractice: true, preserveAnchor: true });
+    }
+    if (item.segment) {
+      this.applySegmentRange(item.segment);
+    } else {
+      this.startLine = null;
+      this.endLine = null;
+    }
   }
 
   async nextPracticeCard() {
-    if (this.practiceIndex < this.practiceDeck.length - 1) {
-      this.practiceIndex++;
-      this.resetPracticeCardAnswer();
+    if (this.practiceSession.nextCard()) {
+      this.practiceSourcePeeked = false;
       await this.syncPracticeCardAnchor();
     }
   }
 
   async prevPracticeCard() {
-    if (this.practiceIndex > 0) {
-      this.practiceIndex--;
-      this.resetPracticeCardAnswer();
+    if (this.practiceSession.prevCard()) {
+      this.practiceSourcePeeked = false;
       await this.syncPracticeCardAnchor();
     }
   }
 
-  async submitPracticeAnswer() {
-    const card = this.practiceDeck[this.practiceIndex];
-    if (!card || this.practiceChecked) return;
-
-    const result = gradePracticeAnswer(card, this.practiceAnswer);
-    if (result.selfGraded) {
-      this.practiceAnswer.revealed = true;
-      return;
-    }
-
-    this.practiceChecked = true;
-    this.practiceResult = { isCorrect: result.isCorrect, feedback: result.feedback };
-    this.practiceSessionScore = {
-      correct: this.practiceSessionScore.correct + (result.isCorrect ? 1 : 0),
-      total: this.practiceSessionScore.total + 1
-    };
-
+  private async persistPracticeAttempt(itemID: string, guideID: string, isCorrect: boolean) {
     try {
-      await RecordPracticeAttempt(this.graphDir, card.id, card.guide_id, result.isCorrect);
+      await RecordPracticeAttempt(this.graphDir, itemID, guideID, isCorrect);
       await this.loadPracticeHistory();
     } catch (err: any) {
       this.statusMessage = `Practice record error: ${err}`;
     }
   }
 
-  async selfGradeEssay(understood: boolean) {
-    const card = this.practiceDeck[this.practiceIndex];
-    if (!card) return;
-
-    this.practiceChecked = true;
-    this.practiceResult = {
-      isCorrect: understood,
-      feedback: understood ? 'Marked as Understood' : 'Marked for Review'
-    };
-    this.practiceSessionScore = {
-      correct: this.practiceSessionScore.correct + (understood ? 1 : 0),
-      total: this.practiceSessionScore.total + 1
-    };
-
-    try {
-      await RecordPracticeAttempt(this.graphDir, card.id, card.guide_id, understood);
-      await this.loadPracticeHistory();
-    } catch (err: any) {
-      this.statusMessage = `Practice record error: ${err}`;
+  async submitPracticeAnswer() {
+    const outcome = this.practiceSession.submitAnswer();
+    if (outcome.kind === 'recorded') {
+      await this.syncPracticeCardAnchor(true);
+      await this.persistPracticeAttempt(outcome.card.id, outcome.card.guide_id, outcome.isCorrect);
     }
+  }
+
+  async selfGradeEssay(understood: boolean) {
+    const card = this.practiceSession.selfGradeEssay(understood);
+    if (card) {
+      await this.syncPracticeCardAnchor(true);
+      await this.persistPracticeAttempt(card.id, card.guide_id, understood);
+    }
+  }
+
+  handleStudyKeydown(e: KeyboardEvent): boolean {
+    if (this.showCommandPalette || !this.graph) return false;
+
+    if (this.workspaceMode === 'quizzes' && this.quizSession.stage === 'running') {
+      return this.quizSession.handleStudyKeydown(e, {
+        onSubmit: () => { void this.submitQuizAnswer(); },
+        onAdvance: () => {
+          if (this.quizIndex < this.quizDeck.length - 1) {
+            this.nextQuizCard();
+          } else {
+            this.finishQuizRun();
+          }
+        },
+        onPrev: () => { this.prevQuizCard(); }
+      });
+    }
+
+    if (
+      this.workspaceMode === 'graph' &&
+      this.rightPaneOpen &&
+      this.activeRightTab === 'practice' &&
+      this.practiceSession.stage === 'running'
+    ) {
+      return this.practiceSession.handleStudyKeydown(e, {
+        onSubmit: () => { void this.submitPracticeAnswer(); },
+        onAdvance: () => {
+          if (this.practiceIndex < this.practiceDeck.length - 1) {
+            void this.nextPracticeCard();
+          } else {
+            this.finishPracticeRun();
+          }
+        },
+        onPrev: () => { void this.prevPracticeCard(); }
+      });
+    }
+
+    return false;
   }
 
   // --- QUESTION AUTHORING METHODS ---
@@ -1010,6 +1365,9 @@ class StudioState {
       await SaveQuizItem(this.graphDir, newItem);
       this.editingItemId = newItem.id;
       this.quizItems = await GetQuizItems(this.graphDir, this.selectedGuide.id);
+      if (this.practiceSession.stage !== 'running') {
+        await this.refreshPracticePool();
+      }
       const msg = `Saved ${newItem.type} question (${newItem.id}) to items.yaml`;
       this.statusMessage = msg;
       this.builderNotice = { type: 'success', text: msg };
@@ -1028,6 +1386,9 @@ class StudioState {
         this.resetBuilderForm(true);
       }
       this.quizItems = await GetQuizItems(this.graphDir, this.selectedGuide.id);
+      if (this.practiceSession.stage !== 'running') {
+        await this.refreshPracticePool();
+      }
       this.statusMessage = `Deleted ${itemId} from items.yaml`;
     } catch (err: any) {
       this.statusMessage = `Delete failed: ${err}`;

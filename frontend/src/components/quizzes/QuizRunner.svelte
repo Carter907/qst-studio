@@ -1,6 +1,5 @@
 <script lang="ts">
   import { studio } from '../../state.svelte';
-  import { getQuizRecordKey } from '../../stores/types';
   import { renderMarkdownWithLatex } from '../../markdown';
   import PracticeChoiceCard from '../practice/PracticeChoiceCard.svelte';
   import PracticeBlankCard from '../practice/PracticeBlankCard.svelte';
@@ -27,16 +26,6 @@ items:
 
   function guideExists(guideId: string): boolean {
     return Boolean(studio.graph?.guides.some(g => g.id === guideId));
-  }
-
-  function getMasteredCount(): number {
-    if (!studio.selectedQuiz) return 0;
-    let mastered = 0;
-    for (const item of studio.selectedQuiz.items) {
-      const rec = studio.quizHistory[getQuizRecordKey(studio.selectedQuiz.id, item.id)];
-      if (rec && rec.last_correct) mastered++;
-    }
-    return mastered;
   }
 </script>
 
@@ -87,7 +76,7 @@ items:
     </div>
   {:else if studio.quizStage === 'overview'}
     {@const totalItems = studio.selectedQuiz.items.length}
-    {@const masteredCount = getMasteredCount()}
+    {@const masteredCount = studio.getQuizMasteredCount()}
     {@const allCount = studio.getFilteredQuizItems('all').length}
     {@const unseenCount = studio.getFilteredQuizItems('unseen').length}
     {@const reviewCount = studio.getFilteredQuizItems('needs_review').length}
@@ -409,7 +398,7 @@ items:
           <button
             type="button"
             class="btn {missedCount === 0 ? 'btn-primary' : 'btn-secondary'} summary-btn"
-            onclick={() => studio.startQuizRun()}
+            onclick={() => studio.restartQuizRun()}
           >
             Restart Quiz
           </button>

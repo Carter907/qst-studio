@@ -45,8 +45,8 @@
           <button
             type="button"
             class="btn btn-secondary btn-sm"
-            onclick={() => studio.selectGuide(studio.selectedGuideId)}
-            title="Reload guide from disk"
+            onclick={() => studio.refreshWorkspace({ graph: true, items: true, quizzes: true }, false)}
+            title="Reload workspace from disk (Ctrl+R)"
           >
             Reload
           </button>

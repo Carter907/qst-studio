@@ -26,7 +26,7 @@
         class="tab-btn {studio.activeRightTab === 'practice' ? 'active' : ''}"
         onclick={() => studio.openPracticeTab()}
       >
-        Practice
+        Practice{#if studio.practiceStage === 'running' && studio.activeRightTab !== 'practice'}<span class="tab-active-dot" title="Active practice session in progress"></span>{/if}
       </button>
     </div>
 
@@ -62,7 +62,7 @@
             <button
               type="button"
               class="btn btn-primary btn-block"
-              onclick={() => studio.openPracticeTab('guide', studio.selectedGuide!.id)}
+              onclick={() => studio.openPracticeTab('guide', studio.selectedGuide!.id, { forceOverview: true })}
             >
               Practice Questions ({studio.quizItems.length}) →
             </button>
@@ -71,7 +71,7 @@
             <button
               type="button"
               class="btn btn-secondary btn-block"
-              onclick={() => studio.openPracticeTab('subtree', studio.selectedGuide!.id)}
+              onclick={() => studio.openPracticeTab('subtree', studio.selectedGuide!.id, { forceOverview: true })}
             >
               Practice Subtree →
             </button>
@@ -80,7 +80,7 @@
             <button
               type="button"
               class="btn btn-secondary btn-block"
-              onclick={() => studio.openPracticeTab('learning_path', studio.selectedGuide!.id)}
+              onclick={() => studio.openPracticeTab('learning_path', studio.selectedGuide!.id, { forceOverview: true })}
             >
               Practice Learning Path →
             </button>
@@ -205,6 +205,15 @@
     background: var(--bg-surface);
     border: 1px solid var(--border-color);
     font-weight: 600;
+  }
+  .tab-active-dot {
+    display: inline-block;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #3fb950;
+    margin-left: 5px;
+    vertical-align: middle;
   }
   .btn-text-sm {
     background: none;

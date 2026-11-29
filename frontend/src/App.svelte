@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { studio } from './state.svelte';
+  import { studio, type WorkspaceChangeFlags } from './state.svelte';
   import { getDirectoryName } from './stores/types';
+  import { EventsOn } from '../wailsjs/runtime/runtime.js';
   import TopBar from './components/layout/TopBar.svelte';
   import StatusBar from './components/layout/StatusBar.svelte';
   import CommandPalette from './components/layout/CommandPalette.svelte';
@@ -14,9 +15,16 @@
     studio.init();
     window.addEventListener('keydown', handleGlobalKeydown);
     window.addEventListener('wheel', handleGlobalWheel, { passive: false });
+    let offWorkspaceChanged: (() => void) | null = null;
+    if (typeof window !== 'undefined' && (window as any).runtime) {
+      offWorkspaceChanged = EventsOn('workspace:changed', (payload: WorkspaceChangeFlags) => {
+        void studio.refreshWorkspace(payload || { graph: true, items: true, quizzes: true }, true);
+      });
+    }
     return () => {
       window.removeEventListener('keydown', handleGlobalKeydown);
       window.removeEventListener('wheel', handleGlobalWheel);
+      if (offWorkspaceChanged) offWorkspaceChanged();
     };
   });
 
@@ -76,6 +84,12 @@
       return;
     }
 
+    if (isCmd && (e.key === 'r' || e.key === 'R')) {
+      e.preventDefault();
+      void studio.refreshWorkspace({ graph: true, items: true, quizzes: true }, false);
+      return;
+    }
+
     if (isCmd && (e.key === 's' || e.key === 'S')) {
       e.preventDefault();
       if (studio.activeRightTab === 'questions') {
@@ -83,6 +97,8 @@
       }
       return;
     }
+
+    studio.handleStudyKeydown(e);
   }
 </script>
 
