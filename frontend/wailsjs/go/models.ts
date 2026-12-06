@@ -426,6 +426,7 @@ export namespace quizzes {
 	    title: string;
 	    description: string;
 	    file_path: string;
+	    folder_path: string;
 	    tags: string[];
 	    related_guides: string[];
 	    items: quiz.QuizItemDTO[];
@@ -440,6 +441,7 @@ export namespace quizzes {
 	        this.title = source["title"];
 	        this.description = source["description"];
 	        this.file_path = source["file_path"];
+	        this.folder_path = source["folder_path"];
 	        this.tags = source["tags"];
 	        this.related_guides = source["related_guides"];
 	        this.items = this.convertValues(source["items"], quiz.QuizItemDTO);
@@ -468,6 +470,7 @@ export namespace quizzes {
 	    title: string;
 	    description: string;
 	    file_path: string;
+	    folder_path: string;
 	    tags: string[];
 	    related_guides: string[];
 	    item_count: number;
@@ -482,6 +485,7 @@ export namespace quizzes {
 	        this.title = source["title"];
 	        this.description = source["description"];
 	        this.file_path = source["file_path"];
+	        this.folder_path = source["folder_path"];
 	        this.tags = source["tags"];
 	        this.related_guides = source["related_guides"];
 	        this.item_count = source["item_count"];

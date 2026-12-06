@@ -18,6 +18,7 @@ type StandaloneQuizSummaryDTO struct {
 	Title         string   `json:"title"`
 	Description   string   `json:"description"`
 	FilePath      string   `json:"file_path"`
+	FolderPath    string   `json:"folder_path"`
 	Tags          []string `json:"tags"`
 	RelatedGuides []string `json:"related_guides"`
 	ItemCount     int      `json:"item_count"`
@@ -28,6 +29,7 @@ type StandaloneQuizDetailDTO struct {
 	Title         string             `json:"title"`
 	Description   string             `json:"description"`
 	FilePath      string             `json:"file_path"`
+	FolderPath    string             `json:"folder_path"`
 	Tags          []string           `json:"tags"`
 	RelatedGuides []string           `json:"related_guides"`
 	Items         []quiz.QuizItemDTO `json:"items"`
@@ -61,7 +63,13 @@ func loadQuizFile(rootDir string, filePath string) (*StandaloneQuizDetailDTO, er
 	if err != nil {
 		relPath = filepath.Base(filePath)
 	}
-	stem := strings.TrimSuffix(filepath.ToSlash(relPath), filepath.Ext(relPath))
+	slashRel := filepath.ToSlash(relPath)
+	stem := strings.TrimSuffix(slashRel, filepath.Ext(slashRel))
+
+	folderPath := filepath.ToSlash(filepath.Dir(relPath))
+	if folderPath == "." || folderPath == "/" {
+		folderPath = ""
+	}
 
 	quizID := strings.TrimSpace(raw.ID)
 	if quizID == "" {
@@ -108,6 +116,7 @@ func loadQuizFile(rootDir string, filePath string) (*StandaloneQuizDetailDTO, er
 		Title:         title,
 		Description:   strings.TrimSpace(raw.Description),
 		FilePath:      filePath,
+		FolderPath:    folderPath,
 		Tags:          tags,
 		RelatedGuides: relatedGuides,
 		Items:         items,
@@ -185,6 +194,7 @@ func List(dirPath string) ([]StandaloneQuizSummaryDTO, error) {
 			Title:         q.Title,
 			Description:   q.Description,
 			FilePath:      q.FilePath,
+			FolderPath:    q.FolderPath,
 			Tags:          q.Tags,
 			RelatedGuides: q.RelatedGuides,
 			ItemCount:     len(q.Items),

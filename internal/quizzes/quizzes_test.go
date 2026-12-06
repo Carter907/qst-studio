@@ -65,6 +65,9 @@ items:
 	if summaries[0].ID != "math/quadratics" {
 		t.Fatalf("expected derived id 'math/quadratics', got %q", summaries[0].ID)
 	}
+	if summaries[0].FolderPath != "math" {
+		t.Fatalf("expected FolderPath 'math', got %q", summaries[0].FolderPath)
+	}
 	if summaries[0].ItemCount != 2 {
 		t.Fatalf("expected ItemCount=2, got %d", summaries[0].ItemCount)
 	}
@@ -72,6 +75,9 @@ items:
 	detail, err := Get(tmpDir, "math/quadratics")
 	if err != nil {
 		t.Fatalf("Get() failed: %v", err)
+	}
+	if detail.FolderPath != "math" {
+		t.Fatalf("expected detail FolderPath 'math', got %q", detail.FolderPath)
 	}
 	if detail.Items[0].ID != "math/quadratics__1" || detail.Items[1].ID != "math/quadratics__2" {
 		t.Fatalf("unexpected fallback item IDs: %q, %q", detail.Items[0].ID, detail.Items[1].ID)
@@ -116,5 +122,75 @@ items:
 
 	if _, err := List(tmpDir); err == nil || !strings.Contains(err.Error(), "duplicate item id") {
 		t.Fatalf("expected duplicate item id error, got %v", err)
+	}
+}
+
+func TestListFolderPathsAndEmptyDirs(t *testing.T) {
+	tmpDir := t.TempDir()
+	qDir := filepath.Join(tmpDir, "quizzes")
+	nestedDir := filepath.Join(qDir, "unit-1", "week-2")
+	emptyDir := filepath.Join(qDir, "empty-unit", "empty-sub")
+
+	if err := os.MkdirAll(nestedDir, 0755); err != nil {
+		t.Fatalf("mkdir nested: %v", err)
+	}
+	if err := os.MkdirAll(emptyDir, 0755); err != nil {
+		t.Fatalf("mkdir empty: %v", err)
+	}
+
+	rootQuiz := `id: root-drill
+title: Root Drill
+items:
+  - prompt: "2 + 2 = ?"
+    choices:
+      - text: "4"
+        correct: true
+      - text: "5"
+        correct: false
+`
+	nestedQuiz := `id: deriv-drill
+title: Derivatives Drill
+items:
+  - prompt: "d/dx (x^2) = ?"
+    choices:
+      - text: "2x"
+        correct: true
+      - text: "x"
+        correct: false
+`
+
+	if err := os.WriteFile(filepath.Join(qDir, "root.yaml"), []byte(rootQuiz), 0644); err != nil {
+		t.Fatalf("write root.yaml: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(nestedDir, "derivatives.yaml"), []byte(nestedQuiz), 0644); err != nil {
+		t.Fatalf("write derivatives.yaml: %v", err)
+	}
+
+	summaries, err := List(tmpDir)
+	if err != nil {
+		t.Fatalf("List() failed: %v", err)
+	}
+	if len(summaries) != 2 {
+		t.Fatalf("expected 2 quizzes (empty dirs ignored), got %d", len(summaries))
+	}
+
+	byID := make(map[string]StandaloneQuizSummaryDTO, len(summaries))
+	for _, s := range summaries {
+		byID[s.ID] = s
+	}
+
+	if got := byID["root-drill"].FolderPath; got != "" {
+		t.Fatalf("expected root-drill FolderPath '', got %q", got)
+	}
+	if got := byID["deriv-drill"].FolderPath; got != "unit-1/week-2" {
+		t.Fatalf("expected deriv-drill FolderPath 'unit-1/week-2', got %q", got)
+	}
+
+	detail, err := Get(tmpDir, "deriv-drill")
+	if err != nil {
+		t.Fatalf("Get(deriv-drill) failed: %v", err)
+	}
+	if detail.FolderPath != "unit-1/week-2" {
+		t.Fatalf("expected Get() FolderPath 'unit-1/week-2', got %q", detail.FolderPath)
 	}
 }
