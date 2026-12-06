@@ -1,41 +1,216 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { studio } from '../../state.svelte';
-  import { getQuizRecordKey } from '../../stores/types';
   import type { quizzes } from '../../../wailsjs/go/models';
+  import {
+    buildQuizTree,
+    filterStandaloneQuizzes,
+    getAncestorFolderPaths,
+    getQuizStats,
+    type QuizFolderNode
+  } from '../../stores/quizTree';
+
+  const EXPANDED_STORAGE_PREFIX = 'qst_studio_quiz_expanded_folders::';
 
   let searchQuery = $state<string>('');
+  let expandedFolders = $state<Record<string, boolean>>({});
+  let loadedStorageDir = $state<string>('');
 
-  function getFilteredQuizzes(): quizzes.StandaloneQuizSummaryDTO[] {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return studio.standaloneQuizzes;
-    return studio.standaloneQuizzes.filter(item =>
-      item.title.toLowerCase().includes(q) ||
-      item.id.toLowerCase().includes(q) ||
-      (item.tags || []).some(t => t.toLowerCase().includes(q))
-    );
+  function storageKeyFor(dir: string): string {
+    return `${EXPANDED_STORAGE_PREFIX}${dir}`;
   }
 
-  function getQuizStats(quizItem: quizzes.StandaloneQuizSummaryDTO) {
-    let attempted = 0;
-    let correct = 0;
-    const prefix = getQuizRecordKey(quizItem.id, '');
-    for (const rec of Object.values(studio.quizHistory)) {
-      if (rec.key.startsWith(prefix) || rec.quiz_id === quizItem.id) {
-        if (rec.attempts > 0) attempted++;
-        if (rec.last_correct) correct++;
+  function loadExpandedFromStorage(dir: string): Record<string, boolean> {
+    if (!dir) return {};
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const raw = window.localStorage.getItem(storageKeyFor(dir));
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            const map: Record<string, boolean> = {};
+            for (const p of parsed) {
+              if (typeof p === 'string' && p.length > 0) {
+                map[p] = true;
+              }
+            }
+            return map;
+          }
+        }
       }
+    } catch {
+      // ignore storage errors
     }
-    return { attempted, correct };
+    return {};
   }
+
+  function saveExpandedToStorage(dir: string, map: Record<string, boolean>) {
+    if (!dir) return;
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const paths = Object.keys(map).filter(k => map[k]);
+        window.localStorage.setItem(storageKeyFor(dir), JSON.stringify(paths));
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  // Reload persisted expanded folders when switching workspaces.
+  $effect(() => {
+    const dir = studio.graphDir;
+    if (dir !== loadedStorageDir) {
+      loadedStorageDir = dir;
+      expandedFolders = loadExpandedFromStorage(dir);
+    }
+  });
+
+  // Auto-expand ancestor folders whenever the selected quiz changes.
+  $effect(() => {
+    const selectedId = studio.selectedQuizId;
+    const list = studio.standaloneQuizzes;
+    const dir = studio.graphDir;
+    if (!selectedId || list.length === 0) return;
+
+    const selected = list.find(q => q.id === selectedId);
+    if (!selected?.folder_path) return;
+
+    const ancestors = getAncestorFolderPaths(selected.folder_path);
+    if (ancestors.length === 0) return;
+
+    const current = untrack(() => expandedFolders);
+    const needsUpdate = ancestors.some(path => !current[path]);
+    if (needsUpdate) {
+      const next = { ...current };
+      for (const path of ancestors) {
+        next[path] = true;
+      }
+      expandedFolders = next;
+      saveExpandedToStorage(dir, next);
+    }
+  });
+
+  function toggleFolder(path: string) {
+    if (searchQuery.trim().length > 0) return;
+    const next = { ...expandedFolders };
+    if (next[path]) {
+      delete next[path];
+    } else {
+      next[path] = true;
+    }
+    expandedFolders = next;
+    saveExpandedToStorage(studio.graphDir, next);
+  }
+
+  function toggleAllFolders(allPaths: string[], allExpanded: boolean) {
+    if (allExpanded) {
+      expandedFolders = {};
+      saveExpandedToStorage(studio.graphDir, {});
+    } else {
+      const next: Record<string, boolean> = {};
+      for (const p of allPaths) {
+        next[p] = true;
+      }
+      expandedFolders = next;
+      saveExpandedToStorage(studio.graphDir, next);
+    }
+  }
+
+  let isSearching = $derived(searchQuery.trim().length > 0);
+  let fullTree = $derived(buildQuizTree(studio.standaloneQuizzes, studio.quizHistory));
+  let filteredQuizzes = $derived(filterStandaloneQuizzes(studio.standaloneQuizzes, searchQuery));
+  let visibleTree = $derived(
+    isSearching ? buildQuizTree(filteredQuizzes, studio.quizHistory) : fullTree
+  );
+  let hasFolders = $derived(fullTree.allFolderPaths.length > 0);
+  let allFoldersExpanded = $derived(
+    hasFolders && fullTree.allFolderPaths.every(path => Boolean(expandedFolders[path]))
+  );
 </script>
 
+{#snippet renderBranch(
+  folders: QuizFolderNode[],
+  quizList: quizzes.StandaloneQuizSummaryDTO[],
+  depth: number
+)}
+  {#each folders as folder (folder.path)}
+    {@const expanded = isSearching || Boolean(expandedFolders[folder.path])}
+    <button
+      type="button"
+      class="folder-row {expanded ? 'expanded' : ''}"
+      style="--depth: {depth}"
+      onclick={() => toggleFolder(folder.path)}
+      aria-expanded={expanded}
+      title={folder.path}
+    >
+      <div class="folder-row-left">
+        <span class="folder-chevron" aria-hidden="true">{expanded ? '▾' : '▸'}</span>
+        <span class="folder-row-name">{folder.name}</span>
+      </div>
+      <div class="quiz-row-badges">
+        {#if folder.attemptedCount > 0}
+          <span
+            class="quiz-stat-pill {folder.masteredCount === folder.itemCount && folder.itemCount > 0 ? 'mastered' : ''}"
+            title="{folder.masteredCount}/{folder.itemCount} mastered"
+          >
+            {folder.masteredCount}/{folder.itemCount}
+          </span>
+        {/if}
+        <span
+          class="folder-count-pill"
+          title="{folder.quizCount} quiz{folder.quizCount === 1 ? '' : 'zes'} • {folder.itemCount} questions"
+        >
+          {folder.quizCount}
+        </span>
+      </div>
+    </button>
+
+    {#if expanded}
+      {@render renderBranch(folder.folders, folder.quizzes, depth + 1)}
+    {/if}
+  {/each}
+
+  {#each quizList as qSummary (qSummary.id)}
+    {@const stats = getQuizStats(qSummary, studio.quizHistory)}
+    <button
+      type="button"
+      class="quiz-row {qSummary.id === studio.selectedQuizId ? 'selected' : ''}"
+      style="--depth: {depth}"
+      onclick={() => studio.selectStandaloneQuiz(qSummary.id)}
+      title={qSummary.description || qSummary.title}
+    >
+      <span class="quiz-row-title">{qSummary.title}</span>
+      <div class="quiz-row-badges">
+        {#if stats.attempted > 0}
+          <span
+            class="quiz-stat-pill {stats.correct === qSummary.item_count && qSummary.item_count > 0 ? 'mastered' : ''}"
+            title="{stats.correct}/{qSummary.item_count} mastered"
+          >
+            {stats.correct}/{qSummary.item_count}
+          </span>
+        {/if}
+        <span class="quiz-count-pill">{qSummary.item_count}q</span>
+      </div>
+    </button>
+  {/each}
+{/snippet}
+
 {#if studio.graph}
-  {@const filteredQuizzes = getFilteredQuizzes()}
   <aside class="quiz-sidebar-pane">
     <div class="pane-header">
       <div class="pane-header-top">
         <span class="pane-title">Quizzes ({filteredQuizzes.length})</span>
         <div class="pane-header-actions">
+          {#if hasFolders && !isSearching}
+            <button
+              type="button"
+              class="btn-text-sm"
+              onclick={() => toggleAllFolders(fullTree.allFolderPaths, allFoldersExpanded)}
+              title={allFoldersExpanded ? 'Collapse all folders' : 'Expand all folders'}
+            >
+              {allFoldersExpanded ? 'Collapse' : 'Expand'}
+            </button>
+          {/if}
           <button
             type="button"
             class="btn-text-sm"
@@ -58,7 +233,7 @@
       <input
         type="text"
         bind:value={searchQuery}
-        placeholder="Filter quizzes or tags..."
+        placeholder="Filter quizzes, folders, or tags..."
         class="quiz-search-input"
       />
     </div>
@@ -71,28 +246,7 @@
             : 'No quizzes match your filter.'}
         </div>
       {:else}
-        {#each filteredQuizzes as qSummary}
-          {@const stats = getQuizStats(qSummary)}
-          <button
-            type="button"
-            class="quiz-row {qSummary.id === studio.selectedQuizId ? 'selected' : ''}"
-            onclick={() => studio.selectStandaloneQuiz(qSummary.id)}
-            title={qSummary.description || qSummary.title}
-          >
-            <span class="quiz-row-title">{qSummary.title}</span>
-            <div class="quiz-row-badges">
-              {#if stats.attempted > 0}
-                <span
-                  class="quiz-stat-pill {stats.correct === qSummary.item_count && qSummary.item_count > 0 ? 'mastered' : ''}"
-                  title="{stats.correct}/{qSummary.item_count} mastered"
-                >
-                  {stats.correct}/{qSummary.item_count}
-                </span>
-              {/if}
-              <span class="quiz-count-pill">{qSummary.item_count}q</span>
-            </div>
-          </button>
-        {/each}
+        {@render renderBranch(visibleTree.folders, visibleTree.quizzes, 0)}
       {/if}
     </div>
   </aside>
@@ -169,6 +323,59 @@
     font-size: 11px;
     color: var(--text-dim);
   }
+  .folder-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 5px 8px 5px calc(6px + var(--depth, 0) * 12px);
+    cursor: pointer;
+    transition: background 0.08s ease;
+    color: inherit;
+  }
+  .folder-row:hover {
+    background: var(--bg-card-hover);
+  }
+  .folder-row-left {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+  .folder-chevron {
+    font-size: 9px;
+    width: 10px;
+    text-align: center;
+    color: var(--text-dim);
+    flex-shrink: 0;
+  }
+  .folder-row-name {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .folder-row:hover .folder-row-name,
+  .folder-row.expanded .folder-row-name {
+    color: var(--text-main);
+  }
+  .folder-count-pill {
+    font-size: 9px;
+    color: var(--text-dim);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    padding: 0 4px;
+    border-radius: 2px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    line-height: 1.4;
+  }
   .quiz-row {
     display: flex;
     justify-content: space-between;
@@ -179,7 +386,7 @@
     background: transparent;
     border: 1px solid transparent;
     border-radius: 4px;
-    padding: 6px 8px;
+    padding: 6px 8px 6px calc(8px + var(--depth, 0) * 12px);
     cursor: pointer;
     transition: background 0.08s ease;
     color: inherit;

@@ -147,11 +147,16 @@
       });
 
       studio.standaloneQuizzes.forEach(q => {
+        const detailParts = [
+          q.folder_path || '',
+          `${q.item_count} questions`,
+          q.tags?.length ? q.tags.join(', ') : ''
+        ].filter(Boolean);
         items.push({
           id: `quiz-${q.id}`,
           label: q.title,
           category: 'quiz',
-          detail: `${q.item_count} questions${q.tags?.length ? ` • ${q.tags.join(', ')}` : ''}`,
+          detail: detailParts.join(' • '),
           action: () => {
             studio.setWorkspaceMode('quizzes');
             studio.selectStandaloneQuiz(q.id);

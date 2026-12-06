@@ -88,6 +88,11 @@ items:
       <div class="overview-card">
         <div class="overview-header">
           <div class="overview-title-wrap">
+            {#if studio.selectedQuiz.folder_path}
+              <div class="overview-breadcrumb" title={studio.selectedQuiz.folder_path}>
+                {studio.selectedQuiz.folder_path.split('/').join(' / ')}
+              </div>
+            {/if}
             <h2 class="overview-title">{studio.selectedQuiz.title}</h2>
             {#if studio.selectedQuiz.description}
               <div class="overview-desc qst-prose">
@@ -545,6 +550,15 @@ items:
     flex-direction: column;
     gap: 6px;
     min-width: 0;
+  }
+  .overview-breadcrumb {
+    font-size: 10px;
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+    color: var(--text-dim);
+    letter-spacing: 0.2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .overview-title {
     margin: 0;
